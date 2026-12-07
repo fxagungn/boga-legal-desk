@@ -2,7 +2,7 @@ import { neon } from "@neondatabase/serverless";
 import { DEFAULT_WORKFLOWS, type Workflows } from "./workflow";
 import { LDMS_MIGRATION } from "./ldms/schema";
 import { LDMS_MIGRATION_V9 } from "./ldms/schema2";
-import { LDMS_MIGRATION_V11, LDMS_MIGRATION_V12, LDMS_MIGRATION_V13 } from "./ldms/schema3";
+import { LDMS_MIGRATION_V11, LDMS_MIGRATION_V12, LDMS_MIGRATION_V13, LDMS_MIGRATION_V14, LDMS_ONCE } from "./ldms/schema3";
 
 export const hasDb = () => Boolean(dbUrl());
 const dbUrl = () => process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.DATABASE_URL_UNPOOLED || "";
@@ -28,7 +28,7 @@ function raw(): Client {
   return client;
 }
 
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 
 const MIGRATION = [
   `create table if not exists app_settings (key text primary key, value jsonb not null, updated_at timestamptz not null default now())`,
@@ -169,6 +169,8 @@ const MIGRATION = [
   ...LDMS_MIGRATION_V12,
   // v13: NCP & update threads, per-account access, SIGAP out
   ...LDMS_MIGRATION_V13,
+  // v14: ULA/SULA, PKS/NDA/KOL, any fee, import keys
+  ...LDMS_MIGRATION_V14,
 ];
 
 let ready: Promise<void> | null = null;
@@ -184,6 +186,10 @@ export function ensureSchema(): Promise<void> {
         /* table does not exist yet */
       }
       for (const stmt of MIGRATION) await q.query(stmt);
+      for (const o of LDMS_ONCE) {
+        const lock = (await q.query(`insert into app_settings (key, value) values ($1, 'true'::jsonb) on conflict (key) do nothing returning key`, [o.key])) as unknown[];
+        if (lock.length) for (const stmt of o.sql) await q.query(stmt);
+      }
       await seedIfEmpty();
       await applyTeamRoster();
       await (await import("./ldms/seed")).seedLdms(q);

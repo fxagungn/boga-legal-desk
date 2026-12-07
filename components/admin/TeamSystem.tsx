@@ -132,14 +132,14 @@ export async function TeamSystem({ tab, preview }: { tab: Tab; preview: boolean 
             <ActionForm action={A.saveSystemAction} className="space-y-4" success="Pengaturan sistem disimpan">
               <Toggle name="uatMode" defaultChecked={settings.uatMode} disabled={!lead} icon={FlaskConical} tone="border-line text-info"
                 title="Mode UAT (uji coba)"
-                desc="Banner UAT tampil di semua halaman. Notifikasi tidak dikirim ke tim, semuanya dialihkan ke email penguji. Dokumen yang dibuat selama UAT ditandai sebagai data uji dan bisa dihapus sekaligus." />
+                desc="Banner UAT tampil di semua halaman. Semua notifikasi dialihkan ke email penguji (bila kosong, tidak ada yang dikirim). Data yang diketik saat UAT tersimpan seperti biasa." />
               <div className="pl-1 sm:pl-8">
                 <label className="label" htmlFor="uat-to">Email penguji (penerima semua notifikasi saat UAT)</label>
                 <input id="uat-to" name="uatRecipient" type="email" defaultValue={settings.uatRecipient} placeholder="penguji@boga.co.id" className="input max-w-md" disabled={!lead} />
               </div>
               <Toggle name="maintenance" defaultChecked={settings.maintenance} disabled={!lead} icon={Wrench} tone="border-line text-warn"
                 title="Mode maintenance"
-                desc="Hanya Manager Legal, AGM, dan Admin yang bisa masuk. Anggota lain melihat pesan di bawah. " />
+                desc="Semua orang tetap bisa login dan melihat data, tetapi hanya Manager Legal, AGM, Admin, dan Super Admin yang bisa menyimpan perubahan. Pesan di bawah tampil di halaman login." />
               <div className="pl-1 sm:pl-8">
                 <label className="label" htmlFor="mt-msg">Pesan untuk pengguna</label>
                 <input id="mt-msg" name="maintenanceMessage" defaultValue={settings.maintenanceMessage} className="input max-w-xl" disabled={!lead} />
@@ -148,8 +148,8 @@ export async function TeamSystem({ tab, preview }: { tab: Tab; preview: boolean 
             </ActionForm>
             {lead && demo[0]?.n > 0 && (
               <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-line-2 pt-4 text-[14px]">
-                <span className="flex-1 text-ink-2">Ada <b className="text-ink">{demo[0].n} dokumen</b> contoh (registry, perjanjian, sanksi, KB, pemeriksaan, library).</span>
-                <ActionButton action={A.deleteDemoAction} id={0} className="btn btn-sm btn-danger" success="Data uji dihapus" pending="Menghapus…">Hapus data uji</ActionButton>
+                <span className="flex-1 text-ink-2">Ada <b className="text-ink">{demo[0].n} dokumen</b> contoh berlabel CONTOH (registry, perjanjian, case, KB, pemeriksaan, repository). Menghapusnya tidak bisa dibatalkan.</span>
+                <ActionButton action={A.deleteDemoAction} id={0} className="btn btn-sm btn-danger" success="Data contoh dihapus" pending="Menghapus…">Hapus data contoh</ActionButton>
               </div>
             )}
           </Card>

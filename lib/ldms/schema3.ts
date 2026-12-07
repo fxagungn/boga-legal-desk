@@ -112,9 +112,8 @@ export const LDMS_MIGRATION_V11 = [
 
 // v12: Reklame renewal threshold 60 days (2 months before expiry); attachments older than 3 years are removed.
 export const LDMS_MIGRATION_V12 = [
-  `update permit_types set lead_days = 60 where code = 'RKL'`,
   `create index if not exists files_created_idx on files(created_at)`,
-  `delete from files where created_at < now() - interval '3 years'`,
+  // The one-time data changes of v12 (Reklame H-60) now run through LDMS_ONCE, so a later version bump does not repeat them.
 ];
 
 // v13: NCP + update threads in Repository, per-account module checklist, SIGAP moved out of LDMS (portal link only).
@@ -141,4 +140,28 @@ export const LDMS_MIGRATION_V13 = [
   `create index if not exists library_updates_doc_idx on library_updates(library_id, created_at desc)`,
   // SIGAP demo rows (and the KB entries made from them) go; real SIGAP rows stay in the table, hidden.
   `delete from sigap_results where is_demo`,
+];
+
+// v14: ULA/SULA and PKS/NDA/KOL categories, "any fee" on MLA/ULA, import bookkeeping.
+export const LDMS_MIGRATION_V14 = [
+  `alter table agreements add column if not exists category text`,
+  `update agreements set category = kind where category is null`,
+  `alter table agreements add column if not exists other_fee numeric`,
+  `alter table agreements add column if not exists other_fee_note text`,
+  `alter table agreements add column if not exists import_key text`,
+  `create unique index if not exists agreements_import_key_idx on agreements(import_key) where import_key is not null`,
+  `alter table library add column if not exists import_key text`,
+  `create unique index if not exists library_import_key_idx on library(import_key) where import_key is not null`,
+  `alter table files add column if not exists import_key text`,
+  `create unique index if not exists files_import_key_idx on files(import_key) where import_key is not null`,
+];
+
+/**
+ * Data changes that must run exactly once (guarded by an app_settings key), unlike the schema statements above,
+ * which re-run on every version bump and therefore must stay idempotent and must not overwrite edits made in the app.
+ */
+export const LDMS_ONCE: { key: string; sql: string[] }[] = [
+  { key: "once_rkl_60", sql: [`update permit_types set lead_days = 60 where code = 'RKL'`] },
+  // Brands that hold a principal licence (MLA/ULA) in the CORPORATE documents.
+  { key: "once_principal_brands_v14", sql: [`update brands set has_principal = true where name in ('Pepper Lunch', 'Hikiniku to Come', 'Kintan Buffet')`] },
 ];

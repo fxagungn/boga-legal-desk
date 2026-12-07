@@ -8,7 +8,7 @@ import { requireCan } from "@/lib/access";
 import { aiJson, aiReady, logAi } from "@/lib/ai";
 import { appendCaseToKb, searchDrive, syncKbFromDocs } from "@/lib/drive";
 import { audit, listPermits } from "@/lib/ldms/permits";
-import { AGR_KINDS, listAgreements, nextAgreementCode, type AgrKind } from "@/lib/ldms/agreements";
+import { AGR_KINDS, CATEGORIES, listAgreements, nextAgreementCode, type AgrCategory, type AgrKind } from "@/lib/ldms/agreements";
 import { INSPECTION_RESULTS, INSPECTION_SYSTEM, LIB_PREFIX, LIBRARY_KINDS, LIBRARY_SYSTEM, NCP_STATUS, listInspections, listKb, listLibrary, type AdviceResult } from "@/lib/ldms/history";
 import { runScan } from "@/lib/ldms/reminders";
 import type { Result } from "@/app/actions";
@@ -59,34 +59,26 @@ export async function saveAgreementAction(_: Result, f: FormData): Promise<Resul
     const me = await requireMember();
     await requireCan(me, "agreement", "edit");
     const id = Number(str(f, "id")) || 0;
-    const kind = str(f, "kind") as AgrKind;
-    if (!id && !AGR_KINDS.includes(kind)) throw new Error("Pilih jenis perjanjian.");
+    const before = id ? await one<{ kind: AgrKind; category: AgrCategory }>(`select kind, coalesce(category, kind) as category from agreements where id = $1`, [id]) : null;
+    if (id && !before) throw new Error("Perjanjian tidak ditemukan.");
+    const kind = before?.kind ?? (str(f, "kind") as AgrKind);
+    if (!AGR_KINDS.includes(kind)) throw new Error("Pilih jenis perjanjian.");
+    const wanted = (str(f, "category") || before?.category || kind) as AgrCategory;
+    const category = CATEGORIES[kind].includes(wanted) ? wanted : kind;
     const v = {
+      category,
       title: str(f, "title"), counterparty: str(f, "counterparty") || null, principal: str(f, "principal") || null, territory: str(f, "territory") || null,
       location: str(f, "location") || null, city: str(f, "city") || null, nature: str(f, "nature") || null, scheme: str(f, "scheme") || null,
       start_date: isoDate(str(f, "start_date")), end_date: isoDate(str(f, "end_date")), notice_days: num(f, "notice_days"), tenor: str(f, "tenor") || null,
       currency: str(f, "currency") || "IDR", value: num(f, "value"), unit_fee: num(f, "unit_fee"), royalty_pct: num(f, "royalty_pct"), fx_ref: str(f, "fx_ref") || null,
+      other_fee: num(f, "other_fee"), other_fee_note: str(f, "other_fee_note") || null,
       termination_clause: str(f, "termination_clause") || null, renewal_option: str(f, "renewal_option") || null, file_url: str(f, "file_url") || null,
       pic_id: Number(str(f, "pic_id")) || null, brand_id: Number(str(f, "brand_id")) || null, unit_id: Number(str(f, "unit_id")) || null,
       parent_id: Number(str(f, "parent_id")) || null, status: str(f, "status") === "berakhir" ? "berakhir" : "aktif",
     };
-    if (!v.title) throw new Error("Judul wajib diisi.");
-    if (!v.end_date) throw new Error("Tanggal berakhir wajib diisi.");
-    if (v.start_date && v.start_date > v.end_date) throw new Error("Tanggal mulai tidak boleh setelah tanggal berakhir.");
-    const k = id ? (await one<{ kind: AgrKind }>(`select kind from agreements where id = $1`, [id]))?.kind : kind;
-    if (k === "MLA") {
-      const b = v.brand_id ? await one<{ has_principal: boolean; name: string }>(`select has_principal, name from brands where id = $1`, [v.brand_id]) : null;
-      if (!b?.has_principal) throw new Error("MLA hanya untuk brand berprincipal (Kimukatsu, Shaburi Kintan, Yakiniku Like).");
-      const dup = await one<{ code: string }>(`select code from agreements where kind = 'MLA' and brand_id = $1 and status = 'aktif' and id <> $2`, [v.brand_id, id]);
-      if (dup && v.status === "aktif") throw new Error(`${b.name} sudah punya MLA aktif (${dup.code}). Satu MLA per brand.`);
-    }
-    if (k === "ULA") {
-      if (!v.unit_id || !v.parent_id) throw new Error("ULA wajib punya outlet dan MLA induk.");
-      const parent = await one<{ end_date: string; brand_id: number }>(`select to_char(end_date,'YYYY-MM-DD') as end_date, brand_id from agreements where id = $1`, [v.parent_id]);
-      v.brand_id = parent?.brand_id ?? v.brand_id;
-    }
-    // MLA has no file-link field (files are attached instead): leave any stored link untouched.
-    const cols = (Object.keys(v) as (keyof typeof v)[]).filter((c) => !(c === "file_url" && !f.has("file_url")));
+    await checkAgreement(v, id);
+    // Fields the form for this category does not show keep their stored value.
+    const cols = (Object.keys(v) as (keyof typeof v)[]).filter((c) => c === "category" || f.has(c) || (c === "brand_id" && v.brand_id) || (c === "unit_id" && v.unit_id));
     if (id) {
       await query(`update agreements set ${cols.map((c, i) => `${c} = $${i + 2}`).join(", ")}, updated_at = now(), updated_by = $${cols.length + 2} where id = $1`,
         [id, ...cols.map((c) => v[c]), me.name]);
@@ -94,7 +86,7 @@ export async function saveAgreementAction(_: Result, f: FormData): Promise<Resul
       revalidatePath("/perjanjian");
       return "Perjanjian disimpan";
     }
-    const code = await nextAgreementCode(kind);
+    const code = await nextAgreementCode(category);
     const r = await one<{ id: number }>(
       `insert into agreements (code, kind, ${cols.join(", ")}, updated_by) values ($1, $2, ${cols.map((_, i) => `$${i + 3}`).join(", ")}, $${cols.length + 3}) returning id`,
       [code, kind, ...cols.map((c) => v[c]), me.name],
@@ -103,6 +95,40 @@ export async function saveAgreementAction(_: Result, f: FormData): Promise<Resul
     revalidatePath("/perjanjian");
     return `${code} ditambahkan`;
   });
+}
+
+type AgreementInput = {
+  category: AgrCategory; title: string; start_date: string | null; end_date: string | null; status: string;
+  brand_id: number | null; unit_id: number | null; parent_id: number | null;
+};
+
+/** Business rules per category. Fills brand/unit from the parent where the parent decides them. */
+async function checkAgreement(v: AgreementInput, id: number, opts: { lenient?: boolean } = {}) {
+  if (!v.title) throw new Error("Judul wajib diisi.");
+  const needsEnd = ["MLA", "ULA", "PKS"].includes(v.category);
+  if (needsEnd && !v.end_date && !opts.lenient) throw new Error("Tanggal berakhir wajib diisi.");
+  if (v.start_date && v.end_date && v.start_date > v.end_date) throw new Error("Tanggal mulai tidak boleh setelah tanggal berakhir.");
+  if (v.category === "MLA") {
+    const b = v.brand_id ? await one<{ has_principal: boolean; name: string }>(`select has_principal, name from brands where id = $1`, [v.brand_id]) : null;
+    if (!b) throw new Error("Pilih brand untuk MLA.");
+    if (!b.has_principal) throw new Error(`${b.name} belum ditandai brand berprincipal. Ubah di Pengaturan › Master data › Brand.`);
+    const dup = await one<{ code: string }>(`select code from agreements where coalesce(category, kind) = 'MLA' and brand_id = $1 and status = 'aktif' and id <> $2`, [v.brand_id, id]);
+    if (dup && v.status === "aktif" && !opts.lenient) throw new Error(`${b.name} sudah punya MLA aktif (${dup.code}). Satu MLA per brand; lampirkan amandemen ke MLA itu.`);
+  }
+  if (v.category === "ULA") {
+    if (!v.parent_id && !opts.lenient) throw new Error("ULA wajib punya MLA induk.");
+    if (!v.unit_id && !opts.lenient) throw new Error("Pilih outlet untuk ULA.");
+    const parent = v.parent_id ? await one<{ brand_id: number; category: string }>(`select brand_id, coalesce(category, kind) as category from agreements where id = $1`, [v.parent_id]) : null;
+    if (parent && parent.category !== "MLA") throw new Error("Induk ULA harus sebuah MLA.");
+    v.brand_id = parent?.brand_id ?? v.brand_id;
+  }
+  if (v.category === "SULA") {
+    if (!v.parent_id && !opts.lenient) throw new Error("SULA wajib ditautkan ke ULA yang diubahnya.");
+    const parent = v.parent_id ? await one<{ brand_id: number | null; unit_id: number | null; category: string }>(`select brand_id, unit_id, coalesce(category, kind) as category from agreements where id = $1`, [v.parent_id]) : null;
+    if (parent && parent.category !== "ULA") throw new Error("Induk SULA harus sebuah ULA.");
+    v.brand_id = parent?.brand_id ?? v.brand_id;
+    v.unit_id = parent?.unit_id ?? v.unit_id;
+  }
 }
 
 /* ======================= INSPECTION ======================= */

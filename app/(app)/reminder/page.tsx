@@ -3,7 +3,7 @@ import { Mail, Play, Send } from "lucide-react";
 import { pageGuard } from "@/lib/guard";
 import { getKV, query } from "@/lib/db";
 import { getFlows } from "@/lib/flows";
-import { emailChannel } from "@/lib/notify";
+import { emailAllowlist, emailChannel } from "@/lib/notify";
 import { computeQueue, ladderSummary, renderEmail, weeklyDigest } from "@/lib/ldms/reminders";
 import { formatDateTime } from "@/lib/time";
 import { money } from "@/lib/format";
@@ -28,7 +28,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ k
   const { can } = await pageGuard("reminder");
   const sp = await searchParams;
   const [jobs, flows, last, people, digest, log] = await Promise.all([
-    computeQueue(), getFlows(), getKV<{ at: string; mode: string; queued: number; sent: number; failed: number; by: string }>("reminder_last_run"), ladderSummary(), weeklyDigest(),
+    computeQueue(), getFlows(), getKV<{ at: string; mode: string; queued: number; sent: number; failed: number; skipped?: number; by: string }>("reminder_last_run"), ladderSummary(), weeklyDigest(),
     query<{ id: number; stage: string; stage_key: string; to_list: string | null; cc_list: string | null; status: string; sent_at: string }>(`select id, stage, stage_key, to_list, cc_list, status, sent_at from reminders order by sent_at desc limit 30`),
   ]);
   const pending = jobs.filter((j) => !j.sent);
@@ -39,6 +39,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ k
 
   return (
     <div className="space-y-5">
+      <p className="text-[12.5px] text-ink-3">Allowlist email: email hanya boleh terkirim ke <b className="text-ink-2">{emailAllowlist().join(", ")}</b>. Penerima lain dilewati.</p>
       <Banner tone={live ? "ok" : "warn"} icon={Mail}>
         {live
           ? <><b>Pengiriman email aktif</b> lewat {channel === "graph" ? "Microsoft 365" : "Resend"}. Cron harian mengirim antrean otomatis.</>
@@ -57,7 +58,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ k
               </div>
             )}
           </header>
-          <p className="border-t border-line-2 px-5 py-2 text-[12px] text-ink-3">{last ? `Terakhir dijalankan ${formatDateTime(last.at)} oleh ${last.by} · ${last.mode === "send" ? `${last.sent} terkirim${last.failed ? `, ${last.failed} gagal` : ""}` : `simulasi ${last.queued} antrean`}` : "Belum pernah dijalankan."}</p>
+          <p className="border-t border-line-2 px-5 py-2 text-[12px] text-ink-3">{last ? `Terakhir dijalankan ${formatDateTime(last.at)} oleh ${last.by} · ${last.mode === "send" ? `${last.sent} terkirim${last.failed ? `, ${last.failed} gagal` : ""}${last.skipped ? `, ${last.skipped} dilewati (di luar allowlist)` : ""}` : `simulasi ${last.queued} antrean`}` : "Belum pernah dijalankan."}</p>
           <div className="max-h-[520px] overflow-auto">
             <table className="w-full min-w-[680px] text-left text-[13px]">
               <thead className="sticky top-0 border-y border-line bg-[#fafbfc] text-[11px] font-bold tracking-[0.6px] text-ink-3 uppercase">
@@ -100,7 +101,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ k
 
       <div className="grid gap-5 lg:grid-cols-2">
         <section className="card overflow-hidden">
-          <header className="px-5 py-4"><h2 className="text-[15px] font-extrabold">Weekly digest (Senin)</h2><p className="text-[12px] text-ink-3">Ke Legal Supervisor & Legal Corporate Supervisor{flows.reminder.digestEnabled ? "" : " — dimatikan"}.</p></header>
+          <header className="px-5 py-4"><h2 className="text-[15px] font-extrabold">Weekly digest (Senin)</h2><p className="text-[12px] text-ink-3">{flows.reminder.digestEnabled ? "Dikirim tiap Senin pagi ke Legal Supervisor & Legal Corporate Supervisor (saat pengiriman email aktif)." : "Digest dimatikan di Pengaturan › Alur."}</p></header>
           <table className="w-full text-left text-[12.5px]">
             <thead className="border-y border-line bg-[#fafbfc] text-[10.5px] font-bold tracking-[0.6px] text-ink-3 uppercase"><tr><th className="px-5 py-2 font-bold">PIC Legal</th><th className="px-2 py-2 font-bold">Overdue</th><th className="px-2 py-2 font-bold">≤30h</th><th className="px-2 py-2 font-bold">Somasi</th><th className="px-2 py-2 font-bold">Belum diproses</th><th className="px-2 py-2 font-bold">Biaya 30h</th></tr></thead>
             <tbody className="divide-y divide-line-2">{digest.map((d) => (

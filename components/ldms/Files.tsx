@@ -32,7 +32,7 @@ export async function FilesSection({ entity, id, editable }: { entity: "agreemen
           <Submit className="btn btn-sm" pending="Mengunggah…"><Paperclip size={14} /> Unggah</Submit>
         </ActionForm>
       ) : files.length === 0 && <p className="text-[13.5px] text-ink-3">Belum ada file.</p>}
-      <p className="mt-1.5 text-[11.5px] text-ink-3">Maks. 4 MB. File berumur lebih dari {FILE_RETENTION_YEARS} tahun dihapus otomatis; data rekapan tetap tersimpan.</p>
+      <p className="mt-1.5 text-[11.5px] text-ink-3">Maks. 4 MB. {entity === "inspection" ? `File berumur lebih dari ${FILE_RETENTION_YEARS} tahun dihapus otomatis; data rekapan tetap tersimpan.` : entity === "agreement" ? `File disimpan sampai ${FILE_RETENTION_YEARS} tahun setelah perjanjian berakhir.` : "File repository tidak dihapus otomatis."}</p>
     </section>
   );
 }

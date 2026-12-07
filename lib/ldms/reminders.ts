@@ -61,7 +61,8 @@ export async function computeQueue(): Promise<Job[]> {
   const { members, supervisor, corp, head, director } = await ladderPeople();
   const flows = await getFlows();
   const ymd = wibYmd();
-  const sent = new Set((await query<{ stage_key: string }>(`select stage_key from reminders where sent_at > now() - interval '400 days'`)).map((r) => r.stage_key));
+  // Only delivered emails close a stage; failed ones are tried again on the next run.
+  const sent = new Set((await query<{ stage_key: string }>(`select stage_key from reminders where status = 'sent' and sent_at > now() - interval '400 days'`)).map((r) => r.stage_key));
   const jobs: Job[] = [];
 
   for (const p of await listPermits()) {
@@ -144,25 +145,29 @@ export async function runScan(me: Member | null, mode: "simulate" | "send") {
   const canSend = mode === "send" && flows.reminder.sendEnabled && Boolean(emailChannel());
   let sentCount = 0;
   let failed = 0;
+  let skipped = 0;
   if (canSend) {
     const { sendRaw } = await import("../notify");
+    const log = (j: Job, status: string, to: string | null, cc: string, error: string | null) => query(
+      `insert into reminders (entity, entity_id, stage, stage_key, to_list, cc_list, status, error) values ($1,$2,$3,$4,$5,$6,$7,$8)
+       on conflict (stage_key) do update set status = excluded.status, to_list = excluded.to_list, cc_list = excluded.cc_list, error = excluded.error, sent_at = now()`,
+      [j.entity, j.entityId, j.stage, j.key, to, cc, status, error]);
     for (const j of jobs) {
       if (!j.to?.email) { failed++; continue; }
+      const cc = j.cc.map((c) => c.email).filter((e): e is string => !!e);
       try {
-        await sendRaw([j.to.email], j.cc.map((c) => c.email).filter((e): e is string => !!e), j.subject, renderEmail(j));
-        await query(`insert into reminders (entity, entity_id, stage, stage_key, to_list, cc_list, status) values ($1,$2,$3,$4,$5,$6,'sent') on conflict (stage_key) do nothing`,
-          [j.entity, j.entityId, j.stage, j.key, j.to.email, j.cc.map((c) => c.email).filter(Boolean).join(", ")]);
-        sentCount++;
+        // Recipients outside the email allowlist are dropped; when nobody is left the job is skipped, not marked sent.
+        if (await sendRaw([j.to.email], cc, j.subject, renderEmail(j))) { await log(j, "sent", j.to.email, cc.join(", "), null); sentCount++; }
+        else skipped++;
       } catch (e) {
         failed++;
-        await query(`insert into reminders (entity, entity_id, stage, stage_key, to_list, status, error) values ($1,$2,$3,$4,$5,'error',$6) on conflict (stage_key) do nothing`,
-          [j.entity, j.entityId, j.stage, j.key, j.to.email, e instanceof Error ? e.message.slice(0, 300) : "error"]);
+        await log(j, "error", j.to.email, cc.join(", "), e instanceof Error ? e.message.slice(0, 300) : "error");
       }
     }
   }
-  const summary = { at: new Date().toISOString(), mode: canSend ? "send" : "simulate", queued: jobs.length, sent: sentCount, failed, by: me?.name ?? "Sistem" };
+  const summary = { at: new Date().toISOString(), mode: canSend ? "send" : "simulate", queued: jobs.length, sent: sentCount, failed, skipped, by: me?.name ?? "Sistem" };
   await setKV("reminder_last_run", summary);
-  await audit(me, canSend ? "jalankan reminder" : "simulasi reminder", "reminder", "scan", `${jobs.length} antrean · ${sentCount} terkirim${failed ? ` · ${failed} gagal` : ""}`);
+  await audit(me, canSend ? "jalankan reminder" : "simulasi reminder", "reminder", "scan", `${jobs.length} antrean · ${sentCount} terkirim${failed ? ` · ${failed} gagal` : ""}${skipped ? ` · ${skipped} dilewati (di luar allowlist)` : ""}`);
   return summary;
 }
 
@@ -180,4 +185,25 @@ export async function weeklyDigest() {
     byPic.set(k, r);
   }
   return [...byPic.entries()].map(([pic, r]) => ({ pic, ...r })).sort((a, b) => b.overdue - a.overdue || b.d30 - a.d30);
+}
+
+/** Monday digest email to the Legal Supervisor and the Legal Corporate Supervisor (subject to the email allowlist). */
+export async function sendWeeklyDigest(): Promise<{ sent: boolean; to: string[] }> {
+  const flows = await getFlows();
+  const { emailChannel, sendRaw } = await import("../notify");
+  if (!flows.reminder.digestEnabled || !flows.reminder.sendEnabled || !emailChannel()) return { sent: false, to: [] };
+  const { supervisor, corp } = await ladderPeople();
+  const to = uniq([supervisor, corp]).map((m) => m.email).filter((e): e is string => !!e);
+  if (!to.length) return { sent: false, to: [] };
+  const rows = await weeklyDigest();
+  const td = "padding:6px 8px;border-bottom:1px solid #e3e7ee";
+  const body = `<div style="font-family:Segoe UI,Arial,sans-serif;max-width:640px;color:#16181D;font-size:14px">
+  <h2 style="font-size:18px;margin:0 0 6px">Weekly digest perizinan</h2>
+  <p style="color:#5A6068;margin:0 0 14px">Rekap per PIC Legal per ${formatDate(new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10))}.</p>
+  <table style="border-collapse:collapse;width:100%;font-size:13px"><tr style="background:#0b1f4b;color:#fff"><th style="${td};text-align:left">PIC Legal</th><th style="${td}">Overdue</th><th style="${td}">≤30h</th><th style="${td}">Somasi</th><th style="${td}">Belum diproses</th><th style="${td}">Biaya 30h</th></tr>
+  ${rows.map((r) => `<tr><td style="${td}">${esc(r.pic)}</td><td style="${td};text-align:center">${r.overdue}</td><td style="${td};text-align:center">${r.d30}</td><td style="${td};text-align:center">${r.somasi}</td><td style="${td};text-align:center">${r.belum}</td><td style="${td};text-align:right">Rp ${Math.round(r.cost).toLocaleString("id-ID")}</td></tr>`).join("")}</table>
+  <p style="margin:18px 0"><a href="${appUrl()}/reminder" style="background:#1d4ed8;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:600">Buka Reminder Engine</a></p>
+  <p style="color:#6B727B;font-size:12px">Notifikasi internal tim Legal. Legal DMS Boga Group.</p></div>`;
+  const sent = await sendRaw(to.slice(0, 1), to.slice(1), "[LDMS] Weekly digest perizinan", body);
+  return { sent, to };
 }

@@ -49,7 +49,7 @@ export async function login(_: unknown, f: FormData) {
   if (!m.active) return wrong;
   if (m.locked_until && new Date(m.locked_until) > new Date()) {
     const mins = Math.ceil((+new Date(m.locked_until) - Date.now()) / 60000);
-    return { error: `Terlalu banyak percobaan. Coba lagi dalam ${mins} menit, atau minta Manager Legal me-reset password.` };
+    return { error: `Terlalu banyak percobaan. Coba lagi dalam ${mins} menit, atau minta Super Admin (atau tim Legal, untuk karyawan non-Legal) me-reset password.` };
   }
   if (!m.password_hash) {
     // An account the Legal team created from HR data (Akses user): first password = birth date, read live from the sheet.

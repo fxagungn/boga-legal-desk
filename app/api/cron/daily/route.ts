@@ -27,10 +27,10 @@ export async function GET(req: NextRequest) {
   const flows = await getFlows();
   if (flows.drive.kbDocId) await step("kb", () => drive.syncKbFromDocs());
 
-  const { runScan, weeklyDigest } = await import("@/lib/ldms/reminders");
+  const { runScan, sendWeeklyDigest } = await import("@/lib/ldms/reminders");
   await step("reminders", () => runScan(null, "send"));
   const dow = new Date(Date.now() + 7 * 3600_000).getUTCDay();
-  if (dow === 1 && flows.reminder.digestEnabled) out.digest = await weeklyDigest();
+  if (dow === 1 && flows.reminder.digestEnabled) await step("digest", () => sendWeeklyDigest());
 
   if (flows.drive.folderId) {
     await step("driveIndex", () => drive.indexDrive());

@@ -92,3 +92,18 @@ export async function toggleUserAction(_: Result, f: FormData): Promise<Result> 
     return target.active ? `${target.name} dinonaktifkan` : `${target.name} diaktifkan`;
   });
 }
+
+/**
+ * Reset the password of an account outside the Legal team. The password hash is cleared, so the next sign-in takes the
+ * birth date (DDMMYYYY) straight from the HR sheet and asks for a new password. Also unlocks the account.
+ */
+export async function resetViewerPasswordAction(_: Result, f: FormData): Promise<Result> {
+  return run(async () => {
+    const me = await requireMember();
+    const target = await getMember(Number(str(f, "id")));
+    if (!target || target.role !== "viewer" || !canSetAccessOf(me, target)) throw new Error("Anda tidak berhak mereset akun ini.");
+    await query(`update team_members set password_hash = null, must_change_password = true, failed_logins = 0, locked_until = null where id = $1`, [target.id]);
+    await audit(me, "reset password user", "team", target.nik ?? target.id, target.name);
+    return `Password ${target.name} direset. Login berikutnya memakai tanggal lahir (DDMMYYYY).`;
+  });
+}

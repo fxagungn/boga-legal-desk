@@ -6,7 +6,7 @@ import { ACTIONS, MODULES, ROLES, type Action, type Module } from "@/lib/access"
 import { getFlows } from "@/lib/flows";
 import { aiKeySet } from "@/lib/ai";
 import { googleAccountEmail, googleConfigured } from "@/lib/google";
-import { emailChannel } from "@/lib/notify";
+import { emailAllowlist, emailChannel } from "@/lib/notify";
 import { listMembers } from "@/lib/repo";
 import { ROLE_LABEL } from "@/lib/workflow";
 import { SCOPE_LABEL } from "@/lib/ldms/permits";
@@ -17,13 +17,14 @@ import { ActionDialog, ActionForm, Submit } from "@/components/actions";
 import { Banner } from "@/components/ldms/bits";
 import { TeamSystem } from "@/components/admin/TeamSystem";
 import { Cohorts } from "@/components/admin/Cohorts";
+import { ImportPanel } from "@/components/admin/ImportPanel";
 import { getCaseConfig } from "@/lib/ldms/cases";
 import * as X from "@/app/admin-actions";
 
 export const dynamic = "force-dynamic";
 
 const TABS = [
-  ["akses", "Hak akses"], ["tim", "Tim & akun"], ["alur", "Alur"], ["master", "Master data"], ["drive", "Google Drive"], ["ai", "AI"], ["sistem", "Sistem"],
+  ["akses", "Hak akses"], ["tim", "Tim & akun"], ["alur", "Alur"], ["master", "Master data"], ["drive", "Google Drive"], ["ai", "AI"], ["impor", "Impor dokumen"], ["sistem", "Sistem"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -86,6 +87,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
       {tab === "alur" && <FlowsTab />}
       {tab === "master" && <MasterTab />}
       {tab === "drive" && <DriveTab />}
+      {tab === "impor" && <ImportTab />}
 
       {tab === "ai" && (
         <div className="space-y-5">
@@ -104,6 +106,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
           <AiLog />
         </div>
       )}
+    </div>
+  );
+}
+
+async function ImportTab() {
+  const demo = await query<{ n: number }>(`select count(*)::int as n from agreements where is_demo`);
+  return (
+    <div className="space-y-4">
+      <section className="card p-5">
+        <h2 className="text-[15px] font-extrabold">Impor dokumen</h2>
+        <p className="mt-1 text-[13px] text-ink-2">Memasukkan paket dokumen (MLA, ULA/SULA, PKS/NDA/KOL, Legal Opinion) beserta file PDF-nya sekaligus. Paket berisi <code>manifest.json</code> yang menyebut data tiap dokumen dan file mana yang dilampirkan.</p>
+      </section>
+      <ImportPanel demoAgreements={demo[0]?.n ?? 0} />
     </div>
   );
 }
@@ -127,9 +142,9 @@ async function FlowsTab() {
             {sel("corpSupervisorId", "Legal Corporate Supervisor (perjanjian & digest)", flows.reminder.corpSupervisorId, "Supervisor lain")}
           </div>
           <div><label className="label" htmlFor="fl-ag">Titik reminder perjanjian (hari, selain ambang notice)</label><input id="fl-ag" name="agreementStages" defaultValue={flows.reminder.agreementStages.join(", ")} className="input max-w-xs" /></div>
-          <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" name="digestEnabled" defaultChecked={flows.reminder.digestEnabled} className="h-4 w-4 accent-[#1d4ed8]" /> Weekly digest Senin ke kedua Supervisor</label>
+          <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" name="digestEnabled" defaultChecked={flows.reminder.digestEnabled} className="h-4 w-4 accent-[#1d4ed8]" /> Weekly digest via email setiap Senin ke kedua Supervisor</label>
           <label className="flex items-start gap-2 text-[13.5px]"><input type="checkbox" name="sendEnabled" defaultChecked={flows.reminder.sendEnabled} disabled={!emailChannel()} className="mt-0.5 h-4 w-4 accent-[#1d4ed8]" />
-            <span><b>Kirim email sungguhan</b><br /><span className="text-[12.5px] text-ink-3">{emailChannel() ? "Kanal email siap. Saat aktif, cron harian mengirim antrean." : "Belum bisa: isi RESEND_API_KEY (dan RESEND_FROM) atau koneksi Microsoft 365 di Vercel dulu. Sampai itu, Reminder Engine berjalan sebagai simulasi."}</span></span></label>
+            <span><b>Kirim email sungguhan</b><br /><span className="text-[12.5px] text-ink-3">{emailChannel() ? "Kanal email siap. Saat aktif, cron harian mengirim antrean." : "Belum bisa: isi RESEND_API_KEY (dan RESEND_FROM) atau koneksi Microsoft 365 di Vercel dulu. Sampai itu, Reminder Engine berjalan sebagai simulasi."} Allowlist: {emailAllowlist().join(", ")}; alamat lain tidak pernah dikirimi.</span></span></label>
           <div><Submit>Simpan alur reminder</Submit></div>
         </ActionForm>
       </section>

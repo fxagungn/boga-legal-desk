@@ -13,6 +13,17 @@ export const emailChannel = (): "graph" | "resend" | null =>
 export const waChannel = (): "fonnte" | "meta" | null =>
   process.env.FONNTE_TOKEN ? "fonnte" : process.env.WA_META_TOKEN && process.env.WA_META_PHONE_ID ? "meta" : null;
 
+/**
+ * Outgoing email is limited to an allowlist while LDMS is being rolled out. Default: the two addresses the Legal team
+ * named; EMAIL_ALLOWLIST (comma-separated) in Vercel replaces it. Anything else is dropped before it reaches a provider.
+ */
+export const DEFAULT_EMAIL_ALLOWLIST = ["agung.nugroho@boga.co.id", "virgiyanti.devi@boga.co.id"];
+export function emailAllowlist(): string[] {
+  const env = (process.env.EMAIL_ALLOWLIST ?? "").split(/[,\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  return env.length ? env : DEFAULT_EMAIL_ALLOWLIST;
+}
+export const emailAllowed = (addr: string | null | undefined) => Boolean(addr) && emailAllowlist().includes(addr!.trim().toLowerCase());
+
 export interface Message {
   kind: string;
   documentId?: number | null;
@@ -38,6 +49,7 @@ const normalizePhone = (p: string) => {
 };
 
 async function sendEmail(to: string, m: Message) {
+  if (!emailAllowed(to)) throw new Error(`Alamat ${to} di luar allowlist email.`);
   const ch = emailChannel();
   if (ch === "graph") return sendMail([to], m.subject, html(m));
   if (ch === "resend") {
@@ -84,7 +96,7 @@ export async function notify(members: Member[], m: Message): Promise<number> {
   if (settings.uatMode) {
     // UAT: never reach real people. Everything goes to the tester's inbox, WhatsApp is skipped.
     const to = settings.uatRecipient.trim();
-    if (!to || !emailChannel() || members.length === 0) return 0;
+    if (!to || !emailAllowed(to) || !emailChannel() || members.length === 0) return 0;
     m = {
       ...m,
       subject: `[UAT] ${m.subject}`,
@@ -93,8 +105,10 @@ export async function notify(members: Member[], m: Message): Promise<number> {
     };
     targets.push({ channel: "email", to });
   } else {
+    // Only people on the email allowlist are contacted, by email or WhatsApp.
     for (const mem of members) {
-      if (mem.email && emailChannel()) targets.push({ channel: "email", to: mem.email });
+      if (!emailAllowed(mem.email)) continue;
+      if (emailChannel()) targets.push({ channel: "email", to: mem.email! });
       if (mem.whatsapp && waChannel()) targets.push({ channel: "whatsapp", to: mem.whatsapp });
     }
   }
@@ -121,17 +135,24 @@ export async function notify(members: Member[], m: Message): Promise<number> {
   return sent;
 }
 
-/** Send a ready-made HTML email (reminders, HR approval links). UAT mode redirects everything to the tester. */
-export async function sendRaw(to: string[], cc: string[], subject: string, htmlBody: string) {
+/**
+ * Send a ready-made HTML email (reminders, digest). UAT mode redirects everything to the tester. Recipients outside the
+ * allowlist are dropped; returns false when nobody is left (nothing sent).
+ */
+export async function sendRaw(to: string[], cc: string[], subject: string, htmlBody: string): Promise<boolean> {
   const settings = await getSettings();
   if (settings.uatMode) {
-    if (!settings.uatRecipient.trim()) return;
+    if (!settings.uatRecipient.trim()) return false;
     subject = `[UAT] ${subject} (aslinya untuk ${[...to, ...cc].join(", ")})`;
     to = [settings.uatRecipient.trim()];
     cc = [];
   }
+  to = to.filter(emailAllowed);
+  cc = cc.filter((x) => emailAllowed(x) && !to.includes(x));
+  if (to.length === 0 && cc.length) to = [cc.shift()!];
+  if (to.length === 0) return false;
   const ch = emailChannel();
-  if (ch === "graph") return sendMail([...to, ...cc], subject, htmlBody);
+  if (ch === "graph") { await sendMail([...to, ...cc], subject, htmlBody); return true; }
   if (ch === "resend") {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
@@ -139,7 +160,7 @@ export async function sendRaw(to: string[], cc: string[], subject: string, htmlB
       body: JSON.stringify({ from: process.env.RESEND_FROM || "Legal DMS <onboarding@resend.dev>", to, cc: cc.length ? cc : undefined, subject, html: htmlBody }),
     });
     if (!res.ok) throw new Error(`Resend ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    return;
+    return true;
   }
   throw new Error("Belum ada kanal email (Resend / Microsoft 365).");
 }

@@ -6,7 +6,7 @@ import { ACTIONS, can, canSetAccessOf, getAccessCtx, isSuperAdmin, MODULES, type
 import { ROLE_LABEL } from "@/lib/workflow";
 import { cx } from "@/components/ui";
 import { ActionButton, ActionDialog } from "@/components/actions";
-import { grantEmployeeAccessAction, saveUserAccessAction, toggleUserAction } from "@/app/access-actions";
+import { grantEmployeeAccessAction, saveUserAccessAction, toggleUserAction, resetViewerPasswordAction } from "@/app/access-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -65,6 +65,7 @@ function Row({ m, me, access }: { m: Member; me: Member; access: AccessCtx }) {
             <Checklist k={`u${m.id}`} checked={(mod, a) => can(access, m, mod, a)} />
             {m.perms && <label className="mt-3 flex items-center gap-2 text-[13px]"><input type="checkbox" name="mode" value="default" className="h-4 w-4 accent-[#1d4ed8]" /> Hapus checklist pribadi (kembali ikut {legal ? "peran" : "cohort"})</label>}
           </ActionDialog>
+          {!legal && m.active && <ActionButton action={resetViewerPasswordAction} id={m.id} className="btn btn-ghost btn-sm">Reset password</ActionButton>}
           {!legal && <ActionButton action={toggleUserAction} id={m.id} className="btn btn-ghost btn-sm">{m.active ? "Nonaktifkan" : "Aktifkan"}</ActionButton>}
         </div>
       )}

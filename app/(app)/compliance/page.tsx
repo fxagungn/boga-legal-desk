@@ -14,9 +14,23 @@ import { bulkNaAction, setNaAction } from "@/app/compliance-actions";
 
 export const dynamic = "force-dynamic";
 
-type SP = { g?: string; scope?: string; q?: string; st?: string; doc?: string; sort?: string; u?: string };
+type SP = { g?: string; scope?: string; q?: string; st?: string; doc?: string; sort?: string; u?: string; v?: string };
 const STATUSES: DocStatus[] = ["active", "na", "missing", "expired"];
 const SCOPES: Record<string, string> = { outlet: "Outlet", central_kitchen: "Central Kitchen", korporat: "Korporat" };
+/** Short column label for the matrix: "SLHS — Sertifikat …" → "SLHS", "Surat Keterangan Domisili Usaha" → "Domisili". */
+function shortLabel(name: string) {
+  let n = name.split(" — ")[0].replace(/\s*\(.*?\)\s*/g, " ").trim();
+  for (const [a, b] of [["Surat Keterangan Domisili Usaha", "Domisili"], ["Sertifikat Pelatihan Hygiene", "Hygiene"], ["Iuran Keanggotaan", "Iuran"],
+    ["Wajib Lapor Ketenagakerjaan", "WLKP"], ["Peraturan Perusahaan", "PP"], ["Sertifikat ", ""], ["Pengesahan instalasi", "Inst."], ["Pengesahan pemakaian", "Pakai"],
+    ["Pengesahan bejana tekan", "Bejana"], ["Uji Lab Penjamah Makanan", "Lab Penjamah"], ["Tes Laboratorium", "Tes Lab"], ["Izin Instalasi Listrik", "Instalasi Listrik"]] as const) n = n.replace(a, b);
+  n = n.trim();
+  return n.length > 20 ? `${n.slice(0, 19)}…` : n;
+}
+
+const CELL: Record<DocStatus, { bg: string; fg: string; t: string }> = {
+  active: { bg: "#0f8a5f", fg: "#fff", t: "✓" }, na: { bg: "#dfe5ec", fg: "#5b6b7c", t: "N/A" },
+  missing: { bg: "#fbe7c2", fg: "#8a5a0b", t: "–" }, expired: { bg: "#c81e1e", fg: "#fff", t: "!" },
+};
 
 function StackBar({ counts, total, h = "h-2" }: { counts: Record<DocStatus, number>; total: number; h?: string }) {
   return (
@@ -39,6 +53,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   const editable = can("permit", "edit");
 
   const q = (sp.q ?? "").toLowerCase();
+  // The matrix shows one scope at a time (outlet documents by default), so its columns stay relevant.
+  if (sp.v === "matrix" && !sp.scope) sp.scope = "outlet";
   // Scope of the page (brand / scope / search). Status and document filters only narrow the outlet list.
   const scoped = units.filter((u) => (!sp.g || groupOf(u) === sp.g) && (!sp.scope || u.scope === sp.scope) && (!q || `${u.name} ${u.code} ${u.city ?? ""}`.toLowerCase().includes(q)));
   const sum = summarize(scoped);
@@ -122,8 +138,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
       <section className="card overflow-hidden">
         <header className="flex flex-wrap items-center gap-2 px-5 py-3.5">
           <h2 className="mr-1 text-[15px] font-extrabold">Outlet <span className="font-mono text-[12px] font-normal text-ink-3">{rows.length}</span></h2>
+          <div className="flex items-center gap-0.5 rounded-lg bg-bg p-0.5 text-[12.5px]" role="tablist" aria-label="Tampilan">
+            {[["", "Daftar"], ["matrix", "Matriks"]].map(([v, l]) => (
+              <Link key={v} href={href({ v: v || undefined })} scroll={false} role="tab" aria-selected={(sp.v ?? "") === v}
+                className={cx("rounded-md px-2.5 py-1 font-semibold hover:no-underline", (sp.v ?? "") === v ? "bg-white text-ink shadow-sm" : "text-ink-3 hover:text-ink")}>{l}</Link>
+            ))}
+          </div>
           <form method="get" className="flex min-w-[240px] flex-1 flex-wrap gap-2">
             {sp.doc && <input type="hidden" name="doc" value={sp.doc} />}
+            {sp.v && <input type="hidden" name="v" value={sp.v} />}
             <label className="sr-only" htmlFor="cq">Cari outlet</label>
             <input id="cq" name="q" defaultValue={sp.q} placeholder="Cari outlet, kode, kota…" className="input h-9 min-w-[150px] flex-1" />
             <label className="sr-only" htmlFor="cg">Brand</label>
@@ -156,7 +179,59 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
             <Link href="/compliance" className="ml-auto font-semibold">Reset filter</Link>
           </div>
         )}
-        {rows.length === 0 ? <p className="border-t border-line-2 px-5 py-10 text-center text-[13px] text-ink-2">Tidak ada outlet yang cocok.</p> : (
+        {rows.length > 0 && sp.v === "matrix" ? (() => {
+          const cols = types.filter((t) => rows.some((u) => u.docs.some((d) => d.typeId === t.id)));
+          return (
+            <div className="border-t border-line-2">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2.5 text-[12px] text-ink-2">
+                {STATUSES.map((st) => <span key={st} className="inline-flex items-center gap-1.5"><span className="grid h-4 w-6 place-items-center rounded-[4px] text-[9.5px] font-bold" style={{ background: CELL[st].bg, color: CELL[st].fg }}>{CELL[st].t}</span>{DOC_STATUS_LABEL[st]}</span>)}
+                <span className="text-ink-3">· Arahkan kursor ke kotak untuk detail, klik untuk membuka outlet. Pilih scope untuk melihat Central Kitchen / Korporat.</span>
+              </div>
+              <div className="max-h-[70vh] overflow-auto">
+                <table className="border-separate border-spacing-0 text-[12.5px]">
+                  <thead>
+                    <tr>
+                      <th className="sticky top-0 left-0 z-20 min-w-[220px] border-b border-line bg-[#fafbfc] px-5 py-2 text-left text-[10.5px] font-bold tracking-[0.6px] text-ink-3 uppercase">Outlet</th>
+                      <th className="sticky top-0 z-10 border-b border-line bg-[#fafbfc] px-2 py-2 text-right text-[10.5px] font-bold tracking-[0.6px] text-ink-3 uppercase">Comply</th>
+                      {cols.map((t) => (
+                        <th key={t.id} title={t.name} className={cx("sticky top-0 z-10 h-[118px] w-[34px] min-w-[34px] border-b border-line bg-[#fafbfc] px-0 align-bottom", sp.doc === t.code && "bg-brand-subtle")}>
+                          <Link href={href({ doc: sp.doc === t.code ? undefined : t.code })} scroll={false} className="mx-auto mb-1.5 block max-h-[108px] overflow-hidden text-[11px] font-semibold whitespace-nowrap text-ink-2 [writing-mode:vertical-rl] rotate-180 hover:text-brand hover:no-underline">{shortLabel(t.name)}</Link>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((u) => {
+                      const byType = new Map(u.docs.map((d) => [d.typeId, d]));
+                      return (
+                        <tr key={u.id} className={cx("group", sel?.id === u.id && "[&>td]:bg-brand-subtle")}>
+                          <td className="sticky left-0 z-10 border-b border-line-2 bg-white px-5 py-1.5 group-hover:bg-[#fafbfc]">
+                            <Link href={href({ u: u.code })} scroll={false} className="block max-w-[260px] truncate font-semibold text-ink hover:no-underline">{u.name}</Link>
+                            <div className="font-mono text-[10.5px] text-ink-3">{u.code} · {groupOf(u)}</div>
+                          </td>
+                          <td className="border-b border-line-2 px-2 py-1.5 text-right group-hover:bg-[#fafbfc]"><span className={cx("font-mono text-[12.5px] font-semibold", pctTone(u.pct))}>{u.pct}%</span></td>
+                          {cols.map((t) => {
+                            const d = byType.get(t.id);
+                            if (!d) return <td key={t.id} className="border-b border-line-2 group-hover:bg-[#fafbfc]" />;
+                            const c = CELL[d.status];
+                            const tip = `${t.name}: ${DOC_STATUS_LABEL[d.status]}${d.expiry ? ` · s.d. ${formatDate(d.expiry)}` : ""}${d.naNote ? ` · ${d.naNote}` : ""}`;
+                            return (
+                              <td key={t.id} className="border-b border-line-2 px-[3px] py-1.5 text-center group-hover:bg-[#fafbfc]">
+                                <Link href={href({ u: u.code })} scroll={false} title={tip} aria-label={`${u.name} — ${tip}`}
+                                  className="mx-auto grid h-[22px] w-[28px] place-items-center rounded-[4px] text-[9.5px] font-bold hover:no-underline hover:ring-2 hover:ring-brand/50"
+                                  style={{ background: c.bg, color: c.fg }}>{c.t}</Link>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        })() : rows.length === 0 ? <p className="border-t border-line-2 px-5 py-10 text-center text-[13px] text-ink-2">Tidak ada outlet yang cocok.</p> : (
           <div className="overflow-x-auto border-t border-line-2">
             <table className="w-full min-w-[720px] text-left text-[13px]">
               <thead className="bg-[#fafbfc] text-[10.5px] font-bold tracking-[0.6px] text-ink-3 uppercase">
@@ -227,7 +302,7 @@ function UnitDrawer({ u, closeHref, editable }: { u: UnitCompliance; closeHref: 
             <MonoChip cls={DOC_STATUS_CHIP[d.status]}>{DOC_STATUS_LABEL[d.status]}</MonoChip>
             <div className="flex w-full justify-end gap-1.5 sm:w-auto">
               {d.permitCode && <Link href={`/perizinan?pic=all&d=${d.permitCode}`} className="btn btn-ghost btn-sm h-7 text-[12px]">Buka izin <ExternalLink size={12} /></Link>}
-              {editable && (d.status === "na" ? (
+              {editable && d.status !== "active" && (d.status === "na" ? (
                 <ActionDialog action={setNaAction} id={0} trigger="Hapus N/A" triggerClass="btn btn-ghost btn-sm h-7 text-[12px]" title={`Hapus N/A: ${d.typeName}`} desc={`${d.typeName} akan kembali dihitung untuk ${u.name}.`} submit="Hapus N/A">
                   <input type="hidden" name="unit_id" value={u.id} /><input type="hidden" name="type_id" value={d.typeId} /><input type="hidden" name="mode" value="clear" />
                 </ActionDialog>

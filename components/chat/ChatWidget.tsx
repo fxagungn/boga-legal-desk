@@ -1,7 +1,7 @@
 "use client";
 import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Loader2, MessageCircle, RotateCcw, Send, Sparkles, X } from "lucide-react";
+import { Loader2, RotateCcw, Send, Sparkles, X } from "lucide-react";
 import { cx } from "@/components/ui";
 
 interface Msg { role: "user" | "assistant"; content: string }
@@ -96,7 +96,7 @@ export function ChatWidget({ name, inline = false }: { name: string; inline?: bo
 
 
   const panel = (
-    <div className={cx("flex flex-col overflow-hidden bg-surface", inline ? "card h-[calc(100dvh-170px)] min-h-[480px]" : "fixed right-4 bottom-[148px] z-50 h-[min(620px,calc(100dvh-170px))] w-[min(400px,calc(100vw-32px))] rounded-2xl border border-line shadow-[var(--shadow-float)] md:right-6 md:bottom-24 md:h-[min(620px,calc(100dvh-120px))]")}
+    <div className={cx("flex flex-col overflow-hidden bg-surface", inline ? "card h-[calc(100dvh-170px)] min-h-[480px]" : "fixed right-4 bottom-[136px] z-50 h-[min(620px,calc(100dvh-170px))] w-[min(400px,calc(100vw-32px))] rounded-2xl border border-line shadow-[var(--shadow-float)] md:right-6 md:bottom-20 md:h-[min(620px,calc(100dvh-110px))]")}
       role="dialog" aria-label="Tanya LDMS">
       <header className="flex items-center gap-2.5 border-b border-line-2 px-4 py-3">
         <span className="grid h-8 w-8 place-items-center rounded-lg bg-brand text-white"><Sparkles size={16} /></span>
@@ -147,9 +147,10 @@ export function ChatWidget({ name, inline = false }: { name: string; inline?: bo
     <>
       {open && panel}
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={open ? "Tutup Tanya LDMS" : "Buka Tanya LDMS"}
-        className="fixed right-4 bottom-20 z-50 flex h-14 items-center gap-2 rounded-full bg-brand px-4 text-[14px] font-bold text-white shadow-[var(--shadow-float)] transition-colors hover:bg-brand-hover md:right-6 md:bottom-6">
-        {open ? <X size={22} /> : <MessageCircle size={22} />}
-        <span className="hidden sm:inline">{open ? "Tutup" : "Tanya LDMS"}</span>
+        title={open ? "Tutup" : "Tanya LDMS"}
+        className="group fixed right-4 bottom-20 z-50 grid h-11 w-11 place-items-center rounded-full bg-gradient-to-br from-brand to-[#1e3a8a] text-white shadow-[var(--shadow-float)] ring-2 ring-white transition-transform hover:scale-105 focus-visible:scale-105 md:right-6 md:bottom-6">
+        {open ? <X size={19} /> : <Sparkles size={19} />}
+        {!open && <span className="pointer-events-none absolute right-[calc(100%+8px)] hidden whitespace-nowrap rounded-md bg-ink px-2 py-1 text-[12px] font-semibold text-white opacity-0 shadow transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 md:block">Tanya LDMS</span>}
       </button>
     </>
   );

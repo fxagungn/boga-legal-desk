@@ -181,13 +181,13 @@ export async function savePermitTypeAction(_: Result, f: FormData): Promise<Resu
     const lead = Number(str(f, "lead_days"));
     if (!lead || lead < 1) throw new Error("Ambang renewal (hari) wajib diisi.");
     const cost = str(f, "est_cost").replace(/[^\d]/g, "");
-    const vals = [str(f, "name"), str(f, "scope"), lead, Number(str(f, "validity_years")) || null, str(f, "agency") || null, cost ? Number(cost) : null, str(f, "blocker_note") || null, f.get("active") === "on"];
+    const vals = [str(f, "name"), str(f, "scope"), lead, Number(str(f, "validity_years")) || null, str(f, "agency") || null, cost ? Number(cost) : null, str(f, "blocker_note") || null, f.get("active") === "on", f.get("in_compliance") === "on"];
     if (!vals[0]) throw new Error("Nama izin wajib diisi.");
-    if (id) await query(`update permit_types set name=$2, scope=$3, lead_days=$4, validity_years=$5, agency=$6, est_cost=$7, blocker_note=$8, active=$9 where id=$1`, [id, ...vals]);
+    if (id) await query(`update permit_types set name=$2, scope=$3, lead_days=$4, validity_years=$5, agency=$6, est_cost=$7, blocker_note=$8, active=$9, in_compliance=$10 where id=$1`, [id, ...vals]);
     else {
       const code = str(f, "code").toUpperCase();
       if (!/^[A-Z0-9]{2,6}$/.test(code)) throw new Error("Kode 2–6 huruf/angka.");
-      await query(`insert into permit_types (code, name, scope, lead_days, validity_years, agency, est_cost, blocker_note, active, sort) values ($1,$2,$3,$4,$5,$6,$7,$8,$9, (select coalesce(max(sort),0)+1 from permit_types))`, [code, ...vals]);
+      await query(`insert into permit_types (code, name, scope, lead_days, validity_years, agency, est_cost, blocker_note, active, in_compliance, sort) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, (select coalesce(max(sort),0)+1 from permit_types))`, [code, ...vals]);
     }
     await audit(me, id ? "ubah jenis izin" : "tambah jenis izin", "admin", "permit_type", `${vals[0]} · H-${lead}`);
     return "Jenis izin disimpan";

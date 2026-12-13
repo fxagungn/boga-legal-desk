@@ -1,10 +1,13 @@
+import { useId } from "react";
+
 /**
  * Legal Department mark: a balance scale inside a rounded seal.
  * `tone="glass"` is for dark backgrounds (login aside). `animated` lets the beam sway and the ring turn (portal only).
  */
 export function BrandMark({ size = 36, tone = "solid", animated = false }: { size?: number; tone?: "solid" | "glass"; animated?: boolean }) {
   const glass = tone === "glass";
-  const gid = `bm-${tone}`;
+  // Unique per instance: a gradient defined inside a hidden copy (e.g. the desktop sidebar on a phone) would not paint the others.
+  const gid = `bm-${tone}-${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
   return (
     <span
       aria-hidden="true"

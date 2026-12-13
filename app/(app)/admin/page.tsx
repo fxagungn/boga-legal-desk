@@ -164,7 +164,7 @@ async function MasterTab() {
   const caseCfg = await getCaseConfig();
   const [brands, types, units] = await Promise.all([
     query<{ id: number; name: string; has_principal: boolean; principal_name: string | null; currency: string; active: boolean }>(`select id, name, has_principal, principal_name, currency, active from brands order by name`),
-    query<{ id: number; code: string; name: string; scope: string; lead_days: number; validity_years: string | null; agency: string | null; est_cost: string | null; blocker_note: string | null; active: boolean }>(`select id, code, name, scope, lead_days, validity_years::text, agency, est_cost::text, blocker_note, active from permit_types order by sort`),
+    query<{ id: number; code: string; name: string; scope: string; lead_days: number; validity_years: string | null; agency: string | null; est_cost: string | null; blocker_note: string | null; active: boolean; in_compliance: boolean }>(`select id, code, name, scope, in_compliance, lead_days, validity_years::text, agency, est_cost::text, blocker_note, active from permit_types order by sort`),
     query<{ id: number; code: string; name: string; brand_id: number | null; brand: string | null; scope: string; mall: string | null; city: string | null; address: string | null; contact_name: string | null; contact_email: string | null; status: string; is_demo: boolean }>(
       `select u.id, u.code, u.name, u.brand_id, b.name as brand, u.scope, u.mall, u.city, u.address, u.contact_name, u.contact_email, u.status, u.is_demo from units u left join brands b on b.id = u.brand_id order by u.scope, b.name nulls last, u.name`),
   ]);
@@ -249,7 +249,7 @@ async function MasterTab() {
           <table className="w-full min-w-[760px] text-left text-[12.5px]">
             <thead className="sticky top-0 bg-[#fafbfc] text-[10.5px] font-bold tracking-[0.5px] text-ink-3 uppercase"><tr><th className="px-5 py-2 font-bold">Jenis izin</th><th className="px-2 py-2 font-bold">Scope</th><th className="px-2 py-2 font-bold">Ambang</th><th className="px-2 py-2 font-bold">Masa berlaku</th><th className="px-2 py-2 font-bold">Estimasi biaya</th><th /></tr></thead>
             <tbody className="divide-y divide-line-2">{types.map((t) => (
-              <tr key={t.id} className={cx(!t.active && "opacity-50")}><td className="px-5 py-2"><b>{t.name}</b> <span className="font-mono text-[11px] text-ink-3">{t.code}</span><div className="text-[11.5px] text-ink-3">{t.agency}</div></td><td className="px-2 py-2">{SCOPE_LABEL[t.scope as keyof typeof SCOPE_LABEL]}</td><td className="px-2 py-2 font-mono">H-{t.lead_days}</td><td className="px-2 py-2">{t.validity_years ? `${Number(t.validity_years)} th` : "—"}</td><td className="px-2 py-2">{t.est_cost ? money(Number(t.est_cost)) : "—"}</td>
+              <tr key={t.id} className={cx(!t.active && "opacity-50")}><td className="px-5 py-2"><b>{t.name}</b> <span className="font-mono text-[11px] text-ink-3">{t.code}</span>{!t.in_compliance && <span className="ml-1.5 rounded-[5px] bg-mute-bg px-1.5 py-px text-[10.5px] font-semibold text-ink-3">tidak dihitung compliance</span>}<div className="text-[11.5px] text-ink-3">{t.agency}</div></td><td className="px-2 py-2">{SCOPE_LABEL[t.scope as keyof typeof SCOPE_LABEL]}</td><td className="px-2 py-2 font-mono">H-{t.lead_days}</td><td className="px-2 py-2">{t.validity_years ? `${Number(t.validity_years)} th` : "—"}</td><td className="px-2 py-2">{t.est_cost ? money(Number(t.est_cost)) : "—"}</td>
                 <td className="px-2 py-2 text-right"><ActionDialog action={X.savePermitTypeAction} id={t.id} trigger="Ubah" triggerClass="btn btn-ghost btn-sm" title={`Ubah ${t.name}`} submit="Simpan"><TypeFields t={t} /></ActionDialog></td></tr>
             ))}</tbody>
           </table>
@@ -278,7 +278,7 @@ async function MasterTab() {
   );
 }
 
-function TypeFields({ t }: { t?: { code: string; name: string; scope: string; lead_days: number; validity_years: string | null; agency: string | null; est_cost: string | null; blocker_note: string | null; active: boolean } }) {
+function TypeFields({ t }: { t?: { code: string; name: string; scope: string; lead_days: number; validity_years: string | null; agency: string | null; est_cost: string | null; blocker_note: string | null; active: boolean; in_compliance: boolean } }) {
   const k = t?.code ?? "new";
   return (
     <div className="grid gap-3">
@@ -293,6 +293,7 @@ function TypeFields({ t }: { t?: { code: string; name: string; scope: string; le
       <div><label className="label" htmlFor={`pt-e${k}`}>Estimasi biaya (Rp)</label><input id={`pt-e${k}`} name="est_cost" inputMode="numeric" defaultValue={t?.est_cost ? Number(t.est_cost).toLocaleString("id-ID") : ""} className="input" /></div>
       <div><label className="label" htmlFor={`pt-b${k}`}>Blocker umum</label><input id={`pt-b${k}`} name="blocker_note" defaultValue={t?.blocker_note ?? ""} className="input" /></div>
       <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" name="active" defaultChecked={t?.active ?? true} className="accent-[#1d4ed8]" /> Aktif</label>
+      <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" name="in_compliance" defaultChecked={t?.in_compliance ?? true} className="accent-[#1d4ed8]" /> Dihitung di dashboard Compliance</label>
     </div>
   );
 }

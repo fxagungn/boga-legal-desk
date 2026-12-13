@@ -16,6 +16,7 @@ export interface NavItem {
 export const NAV: { label: string; items: NavItem[] }[] = [
   { label: "", items: [
     { href: "/dashboard", label: "Dashboard", title: "Dashboard", module: "dashboard" },
+    { href: "/compliance", label: "Compliance", title: "Compliance per outlet", module: "permit" },
   ] },
   { label: "Data Record", items: [
     { href: "/perizinan", label: "Permit & License", title: "Permit & License", module: "permit" },

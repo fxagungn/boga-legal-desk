@@ -157,7 +157,9 @@ export function ldmsTools(canView: (m: Module) => boolean) {
         if (metric === "ringkasan") {
           return {
             total: ps.length, overdue: ps.filter((p) => (p.days ?? 1) < 0).length, le30: ps.filter((p) => p.days !== null && p.days >= 0 && p.days <= 30).length,
-            somasiBelumAck: ps.filter(needsAck).length, compliancePersen: ps.length ? Math.round(((ps.length - ps.filter((p) => (p.days ?? 1) < 0).length) / ps.length) * 100) : 100,
+            somasiBelumAck: ps.filter(needsAck).length,
+            // Same figure as the Compliance dashboard: Active + N/A documents over all documents counted per outlet.
+            compliancePersen: (await import("./ldms/compliance")).summarize((await (await import("./ldms/compliance")).complianceMatrix()).units).pct,
             agreementAktif: (await query<{ n: number }>(`select count(*)::int as n from agreements where status = 'aktif'`))[0].n,
           };
         }

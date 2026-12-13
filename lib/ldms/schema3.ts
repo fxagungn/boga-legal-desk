@@ -156,6 +156,19 @@ export const LDMS_MIGRATION_V14 = [
   `create unique index if not exists files_import_key_idx on files(import_key) where import_key is not null`,
 ];
 
+// v15: compliance per outlet (document types counted, N/A marks per outlet).
+export const LDMS_MIGRATION_V15 = [
+  `alter table permit_types add column if not exists in_compliance boolean not null default true`,
+  `create table if not exists permit_na (
+    unit_id int not null references units(id) on delete cascade,
+    permit_type_id int not null references permit_types(id) on delete cascade,
+    note text,
+    by_name text not null,
+    created_at timestamptz not null default now(),
+    primary key (unit_id, permit_type_id)
+  )`,
+];
+
 /**
  * Data changes that must run exactly once (guarded by an app_settings key), unlike the schema statements above,
  * which re-run on every version bump and therefore must stay idempotent and must not overwrite edits made in the app.
@@ -163,5 +176,13 @@ export const LDMS_MIGRATION_V14 = [
 export const LDMS_ONCE: { key: string; sql: string[] }[] = [
   { key: "once_rkl_60", sql: [`update permit_types set lead_days = 60 where code = 'RKL'`] },
   // Brands that hold a principal licence (MLA/ULA) in the CORPORATE documents.
+  // Document types the Legal team named for the compliance dashboard (SLHS, Domisili, NPPBKC).
+  { key: "once_compliance_types_v15", sql: [
+    `insert into permit_types (code, name, kind, scope, lead_days, validity_years, agency, sort) values
+       ('DOM', 'Surat Keterangan Domisili Usaha', 'renewal', 'outlet', 30, null, 'Kelurahan / PTSP setempat', (select coalesce(max(sort),0)+1 from permit_types)),
+       ('NPPBKC', 'NPPBKC (Barang Kena Cukai)', 'renewal', 'outlet', 30, null, 'DJBC — Bea Cukai', (select coalesce(max(sort),0)+2 from permit_types))
+     on conflict (code) do nothing`,
+    `update permit_types set name = 'SLHS — Sertifikat Laik Higiene Sanitasi' where code = 'SLS' and name = 'Sertifikat Laik Sehat'`,
+  ] },
   { key: "once_principal_brands_v14", sql: [`update brands set has_principal = true where name in ('Pepper Lunch', 'Hikiniku to Come', 'Kintan Buffet')`] },
 ];

@@ -3,6 +3,7 @@ import { AlertTriangle, Plus } from "lucide-react";
 import { redirect } from "next/navigation";
 import { daysText, inWindow, listPermits, needsAck, RENEWAL_LABEL, TIME_CHIP, timeStatus, type PermitRow } from "@/lib/ldms/permits";
 import { listCases } from "@/lib/ldms/cases";
+import { complianceMatrix, groupOf, pctBar, pctTone, summarize } from "@/lib/ldms/compliance";
 import { can, getAccessCtx, isSuperAdmin } from "@/lib/access";
 import { currentMember } from "@/lib/repo";
 import { NAV_ITEMS } from "@/lib/nav";
@@ -26,8 +27,9 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   }
   const sp = await searchParams;
   const permitOk = canView("permit");
-  const [permits, cases] = await Promise.all([
+  const [permits, cases, matrix] = await Promise.all([
     permitOk ? listPermits() : Promise.resolve([] as PermitRow[]), canView("cases") ? listCases() : Promise.resolve([]),
+    permitOk ? complianceMatrix() : Promise.resolve(null),
   ]);
   const openCases = cases.filter((c) => c.status !== "selesai");
 
@@ -35,7 +37,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const soon = permits.filter(due30);
   const ackNeeded = permits.filter((p) => p.requires_ack);
   const acked = ackNeeded.filter((p) => p.ack_at);
-  const compliance = permits.length ? Math.round(((permits.length - overdue.length) / permits.length) * 100) : 100;
+  const comp = matrix ? summarize(matrix.units) : null;
+  const compliance = comp?.pct ?? 100;
 
   const buckets = [
     { label: "Overdue", t: "overdue", n: overdue.length, fg: "text-danger", bar: "#C81E1E" },
@@ -46,18 +49,10 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   ];
   const maxB = Math.max(1, ...buckets.map((b) => b.n));
 
-  const brands = new Map<string, { total: number; over: number; soon: number }>();
-  for (const p of permits) {
-    const k = p.brand ?? (p.scope === "central_kitchen" ? "Central Kitchen" : "Korporat");
-    const b = brands.get(k) ?? { total: 0, over: 0, soon: 0 };
-    b.total++;
-    if (isOverdue(p)) b.over++;
-    if (due30(p)) b.soon++;
-    brands.set(k, b);
-  }
-  const brandRows = [...brands.entries()]
-    .map(([name, b]) => ({ name, ...b, pct: Math.round(((b.total - b.over) / b.total) * 100) }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  // Compliance per brand: Active + N/A documents over all documents counted (see /compliance).
+  const brandRows = matrix
+    ? [...new Set(matrix.units.map(groupOf))].map((name) => ({ name, ...summarize(matrix.units.filter((u) => groupOf(u) === name)) })).sort((a, b) => a.pct - b.pct)
+    : [];
 
   const action = permits.filter((p) => inWindow(p) || needsAck(p)).sort((a, b) => urgency(a) - urgency(b));
 
@@ -102,7 +97,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           {permitOk && <>
             <Kpi dot="bg-danger" label="Kedaluwarsa" value={overdue.length} tone="text-danger" href="/perizinan?t=overdue&pic=all" />
             <Kpi dot="bg-[#e9a93c]" label="≤30 hari" value={soon.length} href="/perizinan?t=d30&pic=all" />
-            <Kpi dot="bg-ok" label="Compliance" value={`${compliance}%`} href="/perizinan?pic=all" />
+            <Kpi dot="bg-ok" label="Compliance" value={`${compliance}%`} href="/compliance" />
           </>}
           {canView("cases") ? <Kpi dot="bg-ink" label="Case aktif" value={openCases.length} tone={openCases.some((c) => c.risk === "Tinggi") ? "text-danger" : undefined} href="/cases" />
             : permitOk && <Kpi dot="bg-ink" label="Somasi di-ack" value={`${acked.length}/${ackNeeded.length}`} href="/perizinan?t=somasi&pic=all" />}
@@ -127,16 +122,19 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           </section>
 
           <section className="card p-5">
-            <h2 className="text-[15px] font-extrabold tracking-[-0.2px]">Compliance per brand</h2>
-            <ul className="mt-4 space-y-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="text-[15px] font-extrabold tracking-[-0.2px]">Compliance per brand</h2>
+              <Link href="/compliance" className="text-[13px] font-semibold">Per outlet</Link>
+            </div>
+            <ul className="mt-4 max-h-[300px] space-y-3 overflow-auto pr-1">
               {brandRows.map((b) => (
                 <li key={b.name}>
-                  <Link href={`/perizinan?pic=all&brand=${encodeURIComponent(["Central Kitchen", "Korporat"].includes(b.name) ? "—" : b.name)}`} className="group block hover:no-underline">
+                  <Link href={`/compliance?g=${encodeURIComponent(b.name)}`} className="group block hover:no-underline">
                     <div className="flex items-baseline justify-between text-[13px]">
-                      <span className="font-semibold text-ink group-hover:text-brand">{b.name}</span>
-                      <span className={cx("font-mono text-[12px] font-semibold", b.pct >= 95 ? "text-ok" : b.pct >= 85 ? "text-[#8a5a0b]" : "text-danger")}>{b.pct}%</span>
+                      <span className="font-semibold text-ink group-hover:text-brand">{b.name} <span className="font-normal text-ink-3">· {b.units} unit</span></span>
+                      <span className={cx("font-mono text-[12px] font-semibold", pctTone(b.pct))}>{b.pct}%</span>
                     </div>
-                    <div className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-mute-bg"><div className={cx("h-full rounded-full", b.pct >= 95 ? "bg-ok" : b.pct >= 85 ? "bg-[#e9a93c]" : "bg-danger")} style={{ width: `${b.pct}%` }} /></div>
+                    <div className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-mute-bg"><div className={cx("h-full rounded-full", pctBar(b.pct))} style={{ width: `${b.pct}%` }} /></div>
                   </Link>
                 </li>
               ))}

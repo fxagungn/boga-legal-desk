@@ -227,11 +227,26 @@ export async function saveSystemAction(_: Result, f: FormData): Promise<Result> 
 export async function deleteDemoAction(_?: Result, _f?: FormData): Promise<Result> {
   return run(async () => {
     const me = await requireLead();
-    const { deleteDemo } = await import("@/lib/ldms/seed2");
-    await deleteDemo({ query: (text: string, params?: unknown[]) => query(text, params ?? []) as Promise<unknown[]> });
+    const { deleteUntouchedDemo } = await import("@/lib/ldms/demo");
+    const n = await deleteUntouchedDemo({ query: (text: string, params?: unknown[]) => query(text, params ?? []) as Promise<unknown[]> });
     const { audit } = await import("@/lib/ldms/permits");
-    await audit(me, "hapus data contoh", "admin", "demo", "Semua data contoh dihapus");
+    await audit(me, "hapus data contoh", "admin", "demo", `${n} data contoh dihapus (yang sudah diubah tim tidak ikut dihapus)`);
     revalidatePath("/", "layout");
+    return `${n} data contoh dihapus`;
+  });
+}
+
+export async function keepDemoAsRealAction(_?: Result, f?: FormData): Promise<Result> {
+  return run(async () => {
+    const me = await requireLead();
+    const entity = String(f?.get("entity") ?? ""), id = Number(f?.get("id"));
+    if (!id) throw new Error("Data tidak ditemukan");
+    const { keepAsReal } = await import("@/lib/ldms/demo");
+    await keepAsReal({ query: (text: string, params?: unknown[]) => query(text, params ?? []) as Promise<unknown[]> }, entity, id);
+    const { audit } = await import("@/lib/ldms/permits");
+    await audit(me, "jadikan data real", entity, String(id), "Label CONTOH dilepas");
+    revalidatePath("/", "layout");
+    return "Disimpan sebagai data real";
   });
 }
 

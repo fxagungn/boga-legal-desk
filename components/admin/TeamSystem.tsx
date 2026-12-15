@@ -9,6 +9,7 @@ import { Avatar, Card, cx, Notice } from "@/components/ui";
 import { isSuperAdmin } from "@/lib/access";
 import { ActionButton, ActionDialog, ActionForm, Submit } from "@/components/actions";
 import * as A from "@/app/actions";
+import { demoReport } from "@/lib/ldms/demo";
 import { employeeSheetId, employeeSyncConfigured, lastSync, planSync } from "@/lib/employees";
 import { googleAccountEmail } from "@/lib/google";
 
@@ -45,7 +46,7 @@ export async function TeamSystem({ tab, preview }: { tab: Tab; preview: boolean 
     currentMember(),
     getSettings(),
     listMembers(),
-    query<{ n: number }>(`select ((select count(*) from permits where is_demo) + (select count(*) from agreements where is_demo) + (select count(*) from cases where is_demo) + (select count(*) from sigap_results where is_demo) + (select count(*) from kb_cases where is_demo) + (select count(*) from inspections where is_demo) + (select count(*) from library where is_demo))::int as n`),
+    demoReport({ query: (text: string, params?: unknown[]) => query(text, params ?? []) as Promise<unknown[]> }),
   ]);
   const lead = Boolean(me && isSuperAdmin(me));
   const roles = (Object.keys(ROLE_LABEL) as Role[]).filter((r) => r !== "viewer");
@@ -146,10 +147,41 @@ export async function TeamSystem({ tab, preview }: { tab: Tab; preview: boolean 
               </div>
               {lead && <Submit>Simpan mode sistem</Submit>}
             </ActionForm>
-            {lead && demo[0]?.n > 0 && (
-              <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-line-2 pt-4 text-[14px]">
-                <span className="flex-1 text-ink-2">Ada <b className="text-ink">{demo[0].n} dokumen</b> contoh berlabel CONTOH (registry, perjanjian, case, KB, pemeriksaan, repository). Menghapusnya tidak bisa dibatalkan.</span>
-                <ActionButton action={A.deleteDemoAction} id={0} className="btn btn-sm btn-danger" success="Data contoh dihapus" pending="Menghapus…">Hapus data contoh</ActionButton>
+            {lead && (demo.untouched > 0 || demo.touched.length > 0) && (
+              <div className="mt-5 space-y-3 border-t border-line-2 pt-4 text-[14px]">
+                <div className="font-bold">Data contoh (label CONTOH)</div>
+                <ul className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-[12.5px] text-ink-2">
+                  {demo.groups.filter((g) => g.untouched + g.touched > 0).map((g) => (
+                    <li key={g.entity}>{g.label}: <b className="text-ink">{g.untouched}</b>{g.touched > 0 && <span className="text-warn"> + {g.touched} sudah diubah</span>}</li>
+                  ))}
+                  {demo.other > 0 && <li>KB / SIGAP / hukuman: <b className="text-ink">{demo.other}</b></li>}
+                </ul>
+                {demo.untouched > 0 && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="flex-1 text-ink-2"><b className="text-ink">{demo.untouched} data contoh</b> belum pernah diubah siapa pun dan aman dihapus. Data real tidak ikut terhapus. Penghapusan tidak bisa dibatalkan.</span>
+                    <ActionButton action={A.deleteDemoAction} id={0} className="btn btn-sm btn-danger" pending="Menghapus…">Hapus {demo.untouched} data contoh</ActionButton>
+                  </div>
+                )}
+                {demo.touched.length > 0 && (
+                  <div className="rounded-xl border border-warn/25 bg-warn-bg/60 p-3">
+                    <p className="text-[13px] text-ink-2"><b className="text-warn">{demo.touched.length} data berlabel CONTOH sudah diubah tim</b> (diedit, diperpanjang, atau diberi catatan/berkas). Data ini tidak ikut dihapus. Cek satu per satu: kalau isinya data real, pilih <b>Jadikan data real</b>. Kalau bukan, hapus dari halaman datanya.</p>
+                    <ul className="mt-2 divide-y divide-warn/15">
+                      {demo.touched.map((t) => (
+                        <li key={`${t.entity}-${t.id}`} className="flex flex-wrap items-center gap-2 py-2 text-[13px]">
+                          <span className="w-24 shrink-0 text-ink-3">{t.label}</span>
+                          <Link href={demoHref(t.entity, t.code)} className="font-mono font-semibold">{t.code}</Link>
+                          <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                          <span className="text-[12px] text-ink-3">{t.updatedBy && t.updatedBy !== "Data contoh" ? `diubah ${t.updatedBy}` : "ada catatan, berkas, atau data terkait"}</span>
+                          <ActionForm action={A.keepDemoAsRealAction} className="contents">
+                            <input type="hidden" name="entity" value={t.entity} />
+                            <input type="hidden" name="id" value={t.id} />
+                            <Submit className="btn btn-sm" pending="Menyimpan…">Jadikan data real</Submit>
+                          </ActionForm>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
           </Card>
@@ -224,4 +256,12 @@ function Diff({ title, items, tone }: { title: string; items: string[]; tone?: "
       <ul className="mt-1 list-disc pl-5">{items.map((i) => <li key={i}>{i}</li>)}</ul>
     </div>
   );
+}
+
+function demoHref(entity: string, code: string) {
+  if (entity === "permit") return `/perizinan?pic=all&d=${code}`;
+  if (entity === "agreement") return `/perjanjian?tab=${code.slice(0, 3)}&d=${code}`;
+  if (entity === "case") return `/cases?s=semua&d=${code}`;
+  if (entity === "inspection") return `/pemeriksaan?d=${code}`;
+  return `/repository?d=${code}`;
 }

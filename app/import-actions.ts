@@ -51,12 +51,10 @@ const numOrNull = (n?: number) => (typeof n === "number" && Number.isFinite(n) ?
 export async function deleteDemoAgreementsAction(): Promise<{ ok: true; deleted: number } | { ok: false; error: string }> {
   try {
     const me = await requireSuper();
-    for (const t of ["notes", "files", "reminders"]) {
-      await query(`delete from ${t} where entity = 'agreement' and entity_id in (select id from agreements where is_demo)`);
-    }
-    // Children first (ULA/SULA point at their parent).
-    await query(`update agreements set parent_id = null where parent_id in (select id from agreements where is_demo)`);
-    const rows = await query<{ id: number }>(`delete from agreements where is_demo returning id`);
+    // Only sample agreements nobody has worked on; edited ones may hold real data and are listed in Admin › Sistem.
+    const { deleteUntouchedDemo } = await import("@/lib/ldms/demo");
+    const n = await deleteUntouchedDemo({ query: (text: string, params?: unknown[]) => query(text, params ?? []) as Promise<unknown[]> }, "agreement");
+    const rows = { length: n };
     await audit(me, "hapus contoh perjanjian", "agreement", "demo", `${rows.length} perjanjian contoh dihapus`);
     revalidatePath("/perjanjian");
     return { ok: true, deleted: rows.length };

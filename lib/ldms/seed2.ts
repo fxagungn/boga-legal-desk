@@ -73,6 +73,7 @@ export async function seedDemoV2(q: Q) {
     `insert into app_settings (key, value) values ('ldms_demo_v4', 'true'::jsonb) on conflict (key) do nothing returning key`,
   )) as unknown[];
   if (lock.length === 0 || process.env.SEED_DEMO === "false") return;
+  if (((await q.query(`select 1 from app_settings where key = 'demo_removed'`)) as unknown[]).length) return;
 
   await deleteDemo(q);
   const real = (await q.query(`select count(*)::int as n from permits`)) as { n: number }[];
@@ -346,6 +347,7 @@ export async function seedDemoV2(q: Q) {
 export async function seedDemoNcp(q: Q) {
   const lock = (await q.query(`insert into app_settings (key, value) values ('ldms_demo_ncp', 'true'::jsonb) on conflict (key) do nothing returning key`)) as unknown[];
   if (lock.length === 0 || process.env.SEED_DEMO === "false") return;
+  if (((await q.query(`select 1 from app_settings where key = 'demo_removed'`)) as unknown[]).length) return;
   const demo = (await q.query(`select count(*)::int as n from library where is_demo`)) as { n: number }[];
   if (demo[0].n === 0) return;
   const docs: [string, number, string, string, string, string, string, number, number, string, [number, string, string, string | null][]][] = [

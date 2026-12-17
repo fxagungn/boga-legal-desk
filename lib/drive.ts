@@ -190,13 +190,15 @@ export async function syncKbFromDocs() {
     if (!e.f.lesson) warnings.push(`${e.code}: heading "Pelajaran" kosong`);
     // Entries that came from a Case / SIGAP stay owned by LDMS; the Doc only adds or edits its own entries.
     await query(
-      `insert into kb_cases (code, title, summary, category, root_cause, investigation, sanction, outcome, lesson, source, doc_revision, synced_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'docs',$10,now())
-       on conflict (code) do update set title = excluded.title, summary = excluded.summary, category = excluded.category, root_cause = excluded.root_cause,
+      `insert into kb_cases (code, title, summary, category, root_cause, investigation, sanction, outcome, lesson, source, doc_revision, synced_at, case_date)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'docs',$10,now(),$11::date)
+       on conflict (code) do update set case_date = coalesce(excluded.case_date, kb_cases.case_date), title = excluded.title, summary = excluded.summary, category = excluded.category, root_cause = excluded.root_cause,
          investigation = excluded.investigation, sanction = excluded.sanction, outcome = excluded.outcome, lesson = excluded.lesson,
          doc_revision = excluded.doc_revision, synced_at = now(), is_demo = false
        where kb_cases.case_id is null and kb_cases.sigap_id is null`,
-      [e.code, e.title, e.f.summary ?? null, e.f.category ?? null, e.f.root_cause ?? null, e.f.investigation ?? null, e.f.sanction ?? null, e.f.outcome ?? null, e.f.lesson ?? null, revisionId],
+      [e.code, e.title, e.f.summary ?? null, e.f.category ?? null, e.f.root_cause ?? null, e.f.investigation ?? null, e.f.sanction ?? null, e.f.outcome ?? null, e.f.lesson ?? null, revisionId,
+        // Case date = first YYYY-MM-DD in "Alur Penanganan" (drives the period filter in Insight & Pelajaran).
+        (e.f.investigation ?? "").match(/\b(20\d{2}-[01]\d-[0-3]\d)\b/)?.[1] ?? null],
     );
   }
   await setKV("kb_sync", { at: new Date().toISOString(), cases: entries.length, warnings, revisionId });

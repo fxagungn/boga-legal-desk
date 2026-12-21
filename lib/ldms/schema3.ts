@@ -182,6 +182,28 @@ export const LDMS_MIGRATION_V16 = [
   `alter table permits add column if not exists remark text`,
   `alter table cases drop constraint if exists cases_risk_check`,
   `alter table cases add constraint cases_risk_check check (risk in ('Rendah','Sedang','Tinggi','Critical'))`,
+  // Notes per outlet document (any status): the Legal team's running remarks, e.g. why a permit is On Hold.
+  `create table if not exists doc_notes (
+    id serial primary key,
+    unit_id int not null references units(id) on delete cascade,
+    permit_type_id int not null references permit_types(id) on delete cascade,
+    body text not null,
+    status text,
+    by_name text not null,
+    created_at timestamptz not null default now()
+  )`,
+  `create index if not exists doc_notes_cell_idx on doc_notes(unit_id, permit_type_id, created_at desc)`,
+  // One compliance snapshot per day: the trend management sees on the Dashboard.
+  `create table if not exists compliance_snapshots (
+    day date primary key,
+    pct numeric not null,
+    comply int not null,
+    total int not null,
+    units int not null,
+    counts jsonb not null,
+    brands jsonb not null,
+    created_at timestamptz not null default now()
+  )`,
   // AI-drafted lessons from Repository documents (Legal Opinion, NCP, case files), reviewed by the Legal team.
   `create table if not exists kb_drafts (
     id serial primary key,

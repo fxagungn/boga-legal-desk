@@ -28,7 +28,7 @@ export const EXPIRING_DAYS = 90;
 export interface DocCell {
   typeId: number; typeCode: string; typeName: string; trackerNo: string | null; parentId: number | null; status: DocStatus;
   permitCode: string | null; issue: string | null; expiry: string | null; days: number | null; renewal: string | null;
-  note: string | null; pic: string | null;
+  note: string | null; noteBy: string | null; noteAt: string | null; pic: string | null;
 }
 export interface UnitCompliance {
   id: number; code: string; name: string; scope: Scope; brand: string | null; city: string | null;
@@ -40,7 +40,7 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : 100
 export const emptyCounts = () => ({ active: 0, expiring: 0, na: 0, expired: 0, hold: 0, missing: 0 }) as Record<DocStatus, number>;
 
 export async function complianceMatrix(): Promise<{ units: UnitCompliance[]; types: DocType[] }> {
-  const [units, types, permits, marks] = await Promise.all([
+  const [units, types, permits, marks, notes] = await Promise.all([
     query<{ id: number; code: string; name: string; scope: Scope; brand: string | null; city: string | null }>(
       `select u.id, u.code, u.name, u.scope, b.name as brand, u.city from units u left join brands b on b.id = u.brand_id
        where u.status = 'aktif' order by b.name nulls last, u.name`),
@@ -51,7 +51,12 @@ export async function complianceMatrix(): Promise<{ units: UnitCompliance[]; typ
          to_char(p.expiry_date,'YYYY-MM-DD') as expiry, (p.expiry_date - (now() at time zone 'Asia/Jakarta')::date)::int as days, p.renewal_status, p.remark, m.name as pic
        from permits p left join team_members m on m.id = p.pic_id order by p.unit_id, p.permit_type_id, p.expiry_date desc nulls first`),
     query<{ unit_id: number; permit_type_id: number; kind: "na" | "hold"; note: string | null }>(`select unit_id, permit_type_id, kind, note from permit_na`),
+    // Latest note per document.
+    query<{ unit_id: number; permit_type_id: number; body: string; by_name: string; at: string }>(
+      `select distinct on (unit_id, permit_type_id) unit_id, permit_type_id, body, by_name, to_char(created_at at time zone 'Asia/Jakarta','YYYY-MM-DD') as at
+       from doc_notes order by unit_id, permit_type_id, created_at desc`),
   ]);
+  const notemap = new Map(notes.map((n) => [`${n.unit_id}:${n.permit_type_id}`, n]));
   const pmap = new Map(permits.map((p) => [`${p.unit_id}:${p.permit_type_id}`, p]));
   const mmap = new Map(marks.map((n) => [`${n.unit_id}:${n.permit_type_id}`, n]));
   const out: UnitCompliance[] = units.map((u) => {
@@ -59,12 +64,13 @@ export async function complianceMatrix(): Promise<{ units: UnitCompliance[]; typ
       const k = `${u.id}:${t.id}`;
       const p = pmap.get(k);
       const m = mmap.get(k);
+      const n = notemap.get(k);
       const status: DocStatus = m ? m.kind : !p ? "missing"
         : p.days !== null && p.days < 0 ? "expired" : p.days !== null && p.days <= EXPIRING_DAYS ? "expiring" : "active";
       return {
         typeId: t.id, typeCode: t.code, typeName: t.name, trackerNo: t.tracker_no, parentId: t.parent_id, status,
         permitCode: p?.code ?? null, issue: p?.issue ?? null, expiry: p?.expiry ?? null, days: p?.days ?? null, renewal: p?.renewal_status ?? null,
-        note: m?.note ?? p?.remark ?? null, pic: p?.pic ?? null,
+        note: n?.body ?? m?.note ?? p?.remark ?? null, noteBy: n?.by_name ?? null, noteAt: n?.at ?? null, pic: p?.pic ?? null,
       };
     });
     const counts = emptyCounts();
@@ -108,3 +114,29 @@ export const groupOf = (u: Pick<UnitCompliance, "brand" | "scope">) => u.brand ?
 
 export const pctTone = (p: number) => (p >= 95 ? "text-ok" : p >= 80 ? "text-[#8a5a0b]" : "text-danger");
 export const pctBar = (p: number) => (p >= 95 ? "bg-ok" : p >= 80 ? "bg-[#e9a93c]" : "bg-danger");
+
+/* ---------------- trend (one snapshot per day) ---------------- */
+
+export interface Snapshot { day: string; pct: number; comply: number; total: number; units: number; counts: Record<DocStatus, number>; brands: Record<string, number> }
+
+/** Write today's snapshot (WIB) of outlet compliance. `force` overwrites today's row (after an import). */
+export async function recordSnapshot(units: UnitCompliance[], force = false) {
+  const outlets = units.filter((u) => u.scope === "outlet");
+  if (!outlets.length) return;
+  const sum = summarize(outlets);
+  const brands: Record<string, number> = {};
+  for (const g of new Set(outlets.map(groupOf))) brands[g] = summarize(outlets.filter((u) => groupOf(u) === g)).pct;
+  await query(
+    `insert into compliance_snapshots (day, pct, comply, total, units, counts, brands)
+     values ((now() at time zone 'Asia/Jakarta')::date, $1, $2, $3, $4, $5::jsonb, $6::jsonb)
+     on conflict (day) do ${force ? "update set pct = excluded.pct, comply = excluded.comply, total = excluded.total, units = excluded.units, counts = excluded.counts, brands = excluded.brands, created_at = now()" : "nothing"}`,
+    [sum.pct, sum.comply, sum.total, sum.units, JSON.stringify(sum.counts), JSON.stringify(brands)]);
+}
+
+export const listSnapshots = (days = 365) => query<Snapshot>(
+  `select to_char(day,'YYYY-MM-DD') as day, pct::float as pct, comply, total, units, counts, brands from compliance_snapshots
+   where day >= (now() at time zone 'Asia/Jakarta')::date - $1::int order by day`, [days]);
+
+export interface DocNote { id: number; permit_type_id: number; body: string; status: string | null; by_name: string; created_at: string }
+export const listDocNotes = (unitId: number) => query<DocNote>(
+  `select id, permit_type_id, body, status, by_name, created_at from doc_notes where unit_id = $1 order by created_at desc limit 300`, [unitId]);

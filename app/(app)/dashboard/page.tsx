@@ -5,13 +5,15 @@ import { daysText, inWindow, listPermits, needsAck, RENEWAL_LABEL, TIME_CHIP, ti
 import { listCases, RISK_CHIP } from "@/lib/ldms/cases";
 import { agreementAlerts, listAgreements, type AgreementRow } from "@/lib/ldms/agreements";
 import { listInspections, type InspectionRow } from "@/lib/ldms/history";
-import { complianceMatrix } from "@/lib/ldms/compliance";
+import { complianceMatrix, listSnapshots, recordSnapshot } from "@/lib/ldms/compliance";
+import { loadImpact } from "@/lib/ldms/impact";
+import { BrandDocHeatmap, ExecutiveSummary } from "@/components/dashboard/Executive";
 import { can, getAccessCtx, isSuperAdmin } from "@/lib/access";
 import { currentMember } from "@/lib/repo";
 import { NAV_ITEMS } from "@/lib/nav";
 import { cx } from "@/components/ui";
 import { GlobalSearch } from "@/components/dashboard/GlobalSearch";
-import { ComplianceBoard, type ComplianceSP } from "@/components/dashboard/ComplianceBoard";
+import { boardHref, ComplianceBoard, type ComplianceSP } from "@/components/dashboard/ComplianceBoard";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +39,10 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     inspOk ? listInspections() : Promise.resolve([] as InspectionRow[]),
   ]);
   const alerts = agrOk ? await agreementAlerts(agreements) : [];
+  // Today's compliance snapshot feeds the trend line (written once a day, on the first visit or by the daily job).
+  if (matrix) await recordSnapshot(matrix.units).catch(() => undefined);
+  const [snapshots, impact] = await Promise.all([matrix ? listSnapshots(365) : Promise.resolve([]), loadImpact().catch(() => null)]);
+  const href = boardHref(sp);
   const openCases = cases.filter((c) => c.status !== "selesai");
   const overdue = permits.filter((p) => p.days !== null && p.days < 0);
   const action = permits.filter((p) => inWindow(p) || needsAck(p)).sort((a, b) => urgency(a) - urgency(b));
@@ -78,7 +84,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const dataRecord = (
       (permitOk || agrOk || inspOk || casesOk) && (
         <section aria-label="Data Record">
-          <h2 className="mb-3 text-[11.5px] font-bold tracking-[0.8px] text-ink-3 uppercase">Data Record</h2>
+          <h2 className="font-display mb-3 text-[19px] font-semibold">Data Record</h2>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4 [&>*]:min-w-0">
             {permitOk && (
               <Panel title="Permit & License" href="/perizinan?pic=all" stat={permits.length} statLabel="izin tercatat">
@@ -134,7 +140,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <section className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-[13px] font-medium text-ink-3">{today}</p>
-          <h2 className="mt-0.5 text-[24px] leading-tight font-extrabold tracking-[-0.6px]">{greeting}, {me.name.split(" ")[0]}</h2>
+          <h2 className="font-display mt-0.5 text-[30px] leading-tight font-semibold">{greeting}, {me.name.split(" ")[0]}</h2>
           <p className="mt-1 text-[13.5px] text-ink-2">{summary}</p>
         </div>
         {quick.length > 0 && (
@@ -147,13 +153,17 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <GlobalSearch initialQuery={sp.q ?? ""} />
 
       {matrix ? (
-        <ComplianceBoard sp={sp} units={matrix.units} types={matrix.types} editable={canEdit("permit") && me.role !== "viewer"}>{dataRecord}</ComplianceBoard>
+        <ComplianceBoard sp={sp} units={matrix.units} types={matrix.types} editable={canEdit("permit") && me.role !== "viewer"}
+          top={<>
+            <ExecutiveSummary units={matrix.units} types={matrix.types} snapshots={snapshots} impact={impact} href={href} />
+            <BrandDocHeatmap units={matrix.units} types={matrix.types} href={href} />
+          </>}>{dataRecord}</ComplianceBoard>
       ) : dataRecord}
 
       {permitOk && action.length > 0 && (
         <section className="card overflow-hidden">
           <header className="flex items-center justify-between gap-3 px-5 py-3.5">
-            <h2 className="text-[15px] font-extrabold tracking-[-0.2px]">Izin butuh tindakan</h2>
+            <h2 className="font-display text-[19px] font-semibold">Izin butuh tindakan</h2>
             <Link href="/perizinan?t=aksi&pic=all" className="text-[13px] font-semibold">Lihat semua ({action.length})</Link>
           </header>
           <ul className="divide-y divide-line-2 border-t border-line-2">
@@ -179,10 +189,10 @@ function Panel({ title, href, stat, statLabel, children }: { title: string; href
   return (
     <section className="card flex flex-col p-5">
       <div className="flex items-baseline justify-between gap-2">
-        <h3 className="text-[14px] font-extrabold tracking-[-0.2px]">{title}</h3>
+        <h3 className="text-[14px] font-semibold">{title}</h3>
         <Link href={href} className="inline-flex items-center gap-1 text-[12.5px] font-semibold">Buka <ArrowRight size={13} /></Link>
       </div>
-      <div className="mt-2 flex items-baseline gap-1.5"><span className="font-mono text-[26px] leading-none font-semibold tracking-[-0.5px]">{stat.toLocaleString("id-ID")}</span><span className="text-[12px] text-ink-3">{statLabel}</span></div>
+      <div className="mt-2 flex items-baseline gap-1.5"><span className="font-display text-[30px] leading-none font-semibold">{stat.toLocaleString("id-ID")}</span><span className="text-[12px] text-ink-3">{statLabel}</span></div>
       <div className="mt-3 space-y-1.5 border-t border-line-2 pt-3">{children}</div>
     </section>
   );

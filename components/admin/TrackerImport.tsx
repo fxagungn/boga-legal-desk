@@ -61,7 +61,7 @@ export function TrackerImport({ picMap, last }: { picMap: string; last: string |
       <h2 className="flex items-center gap-2 text-[15px] font-extrabold"><FileSpreadsheet size={18} className="text-brand" /> Impor Tracker Perizinan Outlet</h2>
       <p className="mt-1 text-[13px] text-ink-2">
         Unduh tracker dari Google Sheets (File › Download › Microsoft Excel .xlsx), lalu pilih filenya di sini. LDMS menampilkan perubahan dulu; data baru disimpan setelah Anda klik <b>Terapkan</b>.
-        Outlet, 20 jenis izin per outlet, status N/A dan On Hold mengikuti tracker. Outlet yang tidak ada di tracker ditandai tutup.
+        Outlet, 20 jenis izin per outlet, status N/A dan On Hold mengikuti tracker. Outlet LDMS yang tidak ada di tracker tetap aktif, tetapi status dokumennya dikosongkan. Keterangan di tracker masuk sebagai catatan dokumen.
       </p>
       {last && <p className="mt-1 text-[12px] text-ink-3">Impor terakhir: {last}</p>}
 
@@ -88,13 +88,13 @@ export function TrackerImport({ picMap, last }: { picMap: string; last: string |
             <li>Izin dibuat: <b>{n(plan.permits.insert)}</b> · diperbarui: <b>{n(plan.permits.update)}</b></li>
             <li>Tidak wajib (N/A): <b>{n(plan.permits.na)}</b> · On Hold: <b>{n(plan.permits.hold)}</b></li>
             <li>Belum ada data: <b>{n(plan.permits.missing)}</b></li>
-            <li>Outlet baru: <b>{plan.unitsNew.length}</b> · kode berubah: <b>{plan.unitsRenamed.length}</b> · ditutup: <b>{plan.unitsClosed.length}</b></li>
+            <li>Outlet baru: <b>{plan.unitsNew.length}</b> · kode berubah: <b>{plan.unitsRenamed.length}</b> · dikosongkan: <b>{plan.unitsCleared.length}</b></li>
             {(plan.demoPermits ?? 0) > 0 && <li className="sm:col-span-2">Izin contoh (label CONTOH) yang belum pernah diubah dihapus dulu: <b>{n(plan.demoPermits ?? 0)}</b></li>}
             {plan.brandsNew.length > 0 && <li className="sm:col-span-2">Brand baru: <b>{plan.brandsNew.join(", ")}</b></li>}
           </ul>
           <Detail title={`Outlet baru (${plan.unitsNew.length})`} items={plan.unitsNew.map((u) => `${u.code} · ${u.name} · ${u.brand}`)} />
           <Detail title={`Kode outlet berubah (${plan.unitsRenamed.length})`} items={plan.unitsRenamed.map((u) => `${u.from} → ${u.to} · ${u.name}`)} />
-          <Detail title={`Outlet LDMS yang tidak ada di tracker, akan ditandai tutup (${plan.unitsClosed.length})`} items={plan.unitsClosed.map((u) => `${u.code} · ${u.name}`)} />
+          <Detail title={`Outlet LDMS yang tidak ada di tracker: tetap aktif, status dokumennya dikosongkan (${plan.unitsCleared.length})`} items={plan.unitsCleared.map((u) => `${u.code} · ${u.name}`)} />
           {plan.picUnknown.length > 0 && <p className="rounded-lg bg-warn-bg px-3 py-2 text-warn">Inisial PIC belum dikenali: <b>{plan.picUnknown.join(", ")}</b>. Izin tetap diimpor tanpa PIC; lengkapi isian inisial di atas bila perlu.</p>}
           <Detail title={`Catatan data tracker (${plan.warnings.length})`} items={plan.warnings} tone="warn" />
           <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -108,7 +108,7 @@ export function TrackerImport({ picMap, last }: { picMap: string; last: string |
         <p className="mt-4 flex items-start gap-2 rounded-lg border border-ok/20 bg-ok-bg px-3 py-2 text-[13px] text-ok">
           <CheckCircle2 size={15} className="mt-0.5 shrink-0" />
           Tracker diterapkan: {n(done.permits.insert)} izin baru, {n(done.permits.update)} diperbarui, {n(done.permits.na)} N/A, {n(done.permits.hold)} On Hold,
-          {" "}{done.unitsNew.length} outlet baru, {done.unitsClosed.length} outlet ditutup. Lihat hasilnya di Dashboard.
+          {" "}{done.unitsNew.length} outlet baru, {done.unitsCleared.length} outlet dikosongkan. Lihat hasilnya di Dashboard.
         </p>
       )}
     </section>

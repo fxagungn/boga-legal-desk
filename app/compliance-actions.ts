@@ -81,3 +81,37 @@ export async function bulkNaAction(_: Result, f: FormData): Promise<Result> {
     return `${t.name}: ${rows.length} outlet ${brand} ditandai ${KIND_LABEL[kind]}`;
   });
 }
+
+const STATUS_TEXT = { hold: "On Hold", na: "Tidak wajib (N/A)", clear: "dihitung dari data izin" } as const;
+
+/**
+ * One dialog per document: change its status (On Hold / Tidak wajib / back to the permit data) and/or add a note.
+ * Every change leaves a note, so the history of a document reads as a thread.
+ */
+export async function updateDocAction(_: Result, f: FormData): Promise<Result> {
+  return run(async () => {
+    const me = await editor();
+    const unitId = Number(str(f, "unit_id")), typeId = Number(str(f, "type_id"));
+    const status = str(f, "status") as keyof typeof STATUS_TEXT | "keep" | "";
+    const note = str(f, "note");
+    const t = await one<{ name: string; unit: string; kind: string | null }>(
+      `select t.name, u.name as unit, (select kind from permit_na n where n.unit_id = u.id and n.permit_type_id = t.id) as kind
+       from permit_types t, units u where t.id = $1 and u.id = $2`, [typeId, unitId]);
+    if (!t) throw new Error("Outlet atau jenis dokumen tidak ditemukan.");
+    const current = t.kind ?? "clear";
+    const change = status && status !== "keep" && status !== current ? status : null;
+    if (!change && !note) throw new Error("Pilih status baru atau tulis keterangan.");
+    if (change === "clear") await query(`delete from permit_na where unit_id = $1 and permit_type_id = $2`, [unitId, typeId]);
+    else if (change) {
+      await query(
+        `insert into permit_na (unit_id, permit_type_id, kind, note, by_name) values ($1,$2,$3,$4,$5)
+         on conflict (unit_id, permit_type_id) do update set kind = excluded.kind, note = excluded.note, by_name = excluded.by_name, created_at = now()`,
+        [unitId, typeId, change, note || null, me.name]);
+    }
+    const body = note || `Status diubah: ${STATUS_TEXT[change as keyof typeof STATUS_TEXT]}`;
+    await query(`insert into doc_notes (unit_id, permit_type_id, body, status, by_name) values ($1,$2,$3,$4,$5)`, [unitId, typeId, body, change, me.name]);
+    if (change) await query(`update permit_na set note = $3 where unit_id = $1 and permit_type_id = $2`, [unitId, typeId, body]);
+    await audit(me, change ? `status dokumen: ${STATUS_TEXT[change as keyof typeof STATUS_TEXT]}` : "catatan dokumen", "unit", unitId, `${t.name} · ${t.unit} · ${body}`);
+    return change ? `${t.name}: ${STATUS_TEXT[change as keyof typeof STATUS_TEXT]}` : "Keterangan disimpan";
+  });
+}

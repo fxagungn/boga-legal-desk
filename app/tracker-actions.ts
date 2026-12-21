@@ -43,9 +43,11 @@ export async function applyTrackerAction(outlets: TrackerOutlet[], picText: stri
     const me = await guard(outlets);
     await setKV("tracker_pic", picText);
     const plan = await applyTrackerImport(outlets, picText, me.name);
+    const { complianceMatrix, recordSnapshot } = await import("@/lib/ldms/compliance");
+    await recordSnapshot((await complianceMatrix()).units, true);
     await setKV("tracker_import", { at: new Date().toISOString(), by: me.name, file: fileName, outlets: outlets.length, permits: plan.permits });
     await audit(me, "impor tracker perizinan", "admin", "tracker",
-      `${fileName}: ${outlets.length} outlet · ${plan.permits.insert} izin baru · ${plan.permits.update} diperbarui · ${plan.permits.na} N/A · ${plan.permits.hold} On Hold · ${plan.unitsNew.length} outlet baru · ${plan.unitsClosed.length} ditutup`);
+      `${fileName}: ${outlets.length} outlet · ${plan.permits.insert} izin baru · ${plan.permits.update} diperbarui · ${plan.permits.na} N/A · ${plan.permits.hold} On Hold · ${plan.unitsNew.length} outlet baru · ${plan.unitsCleared.length} dikosongkan`);
     revalidatePath("/", "layout");
     return { ok: true, plan };
   } catch (e) {

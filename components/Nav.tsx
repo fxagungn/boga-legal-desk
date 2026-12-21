@@ -49,7 +49,7 @@ export function TopBar({ name, title, initials }: { name: string; title: string;
     <header className="sticky top-0 z-30 hidden items-center justify-between gap-6 border-b border-line bg-surface/90 px-7 py-3.5 backdrop-blur md:flex">
       <div className="min-w-0">
         {group && <div className="text-[11.5px] font-semibold tracking-[0.4px] text-ink-3 uppercase">{group}</div>}
-        <h1 className="truncate text-[18px] leading-tight font-extrabold tracking-[-0.35px]">{it?.title ?? "Legal DMS"}</h1>
+        <h1 className="font-display truncate text-[21px] leading-tight font-semibold">{it?.title ?? "Legal DMS"}</h1>
       </div>
       <div className="flex shrink-0 items-center gap-4">
         <button type="button" onClick={openPalette} className="flex h-9 w-[260px] items-center gap-2.5 rounded-lg border border-line bg-bg px-3 text-[13px] text-ink-3 transition-colors hover:border-brand-line hover:text-ink-2 lg:w-[300px]">

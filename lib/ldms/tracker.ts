@@ -65,7 +65,8 @@ export interface TrackerPlan {
   unitsRenamed: { from: string; to: string; name: string }[];
   unitsUpdated: number;
   unitsReopened: string[];
-  unitsClosed: { code: string; name: string }[];
+  /** LDMS outlets missing from the tracker: kept active, their tracker documents are emptied. */
+  unitsCleared: { code: string; name: string }[];
   permits: { insert: number; update: number; na: number; hold: number; missing: number };
   status: Record<string, number>;
   picUnknown: string[];
@@ -126,7 +127,7 @@ function addYears(iso: string, years: number) {
 interface Resolved { plan: TrackerPlan; unitFor: Map<string, { id: number | null; code: string; name: string; brand: string; brandId: number | null }>; writes: PermitWrite[]; marks: { unitKey: string; typeId: number; kind: Mark; note: string }[]; clears: { unitKey: string; typeId: number }[]; ctx: Ctx; picMap: Map<string, number> }
 
 function resolve(outlets: TrackerOutlet[], picText: string, ctx: Ctx): Resolved {
-  const plan: TrackerPlan = { brandsNew: [], unitsNew: [], unitsRenamed: [], unitsUpdated: 0, unitsReopened: [], unitsClosed: [], permits: { insert: 0, update: 0, na: 0, hold: 0, missing: 0 }, status: {}, picUnknown: [], warnings: [] };
+  const plan: TrackerPlan = { brandsNew: [], unitsNew: [], unitsRenamed: [], unitsUpdated: 0, unitsReopened: [], unitsCleared: [], permits: { insert: 0, update: 0, na: 0, hold: 0, missing: 0 }, status: {}, picUnknown: [], warnings: [] };
   const picMap = parsePicMap(picText, ctx.members);
   const typeByNo = new Map(ctx.types.map((t) => [t.tracker_no, t.id]));
   const brandByNorm = new Map(ctx.brands.map((b) => [norm(b.name), b]));
@@ -173,7 +174,7 @@ function resolve(outlets: TrackerOutlet[], picText: string, ctx: Ctx): Resolved 
       plan.unitsNew.push({ code: o.code, name: o.name, brand: b0.name });
     }
   }
-  plan.unitsClosed = ctx.units.filter((u) => !used.has(u.id) && u.status === "aktif").map((u) => ({ code: u.code, name: u.name }));
+  plan.unitsCleared = ctx.units.filter((u) => !used.has(u.id) && u.status === "aktif").map((u) => ({ code: u.code, name: u.name }));
 
   const writes: PermitWrite[] = [];
   const marks: Resolved["marks"] = [];
@@ -245,7 +246,15 @@ export async function applyTrackerImport(outlets: TrackerOutlet[], picText: stri
       unitIdByKey.set(u.code, row.id);
     }
   }
-  if (plan.unitsClosed.length) await query(`update units set status = 'tutup' where scope = 'outlet' and code = any($1::text[])`, [plan.unitsClosed.map((u) => u.code)]);
+  if (plan.unitsCleared.length) {
+    // Outlets not in the tracker stay open; their tracker documents start empty (Belum ada).
+    const codes = plan.unitsCleared.map((u) => u.code);
+    const ids = `select p.id from permits p join units u on u.id = p.unit_id join permit_types t on t.id = p.permit_type_id where u.code = any($1::text[]) and t.tracker_no is not null`;
+    for (const side of ["notes", "files", "reminders"]) await query(`delete from ${side} where entity = 'permit' and entity_id in (${ids})`, [codes]);
+    await query(`delete from permits where id in (${ids})`, [codes]);
+    await query(`delete from permit_na where unit_id in (select id from units where code = any($1::text[]))
+      and permit_type_id in (select id from permit_types where tracker_no is not null)`, [codes]);
+  }
 
   const uid = (k: string) => unitIdByKey.get(k)!;
   // Marks: clear the cells the tracker fills, then write N/A and On Hold.
@@ -283,6 +292,15 @@ export async function applyTrackerImport(outlets: TrackerOutlet[], picText: stri
        from unnest($1::int[], $2::int[], $3::date[], $4::date[], $5::numeric[], $6::int[], $7::text[]) as x(u, t, i, e, c, p, n)`,
       [ins.map((w) => uid(w.unitKey)), ins.map((w) => w.typeId), ins.map((w) => w.issue), ins.map((w) => w.expiry), ins.map((w) => w.value),
         ins.map(pic), ins.map((w) => w.note), byName]);
+  }
+  // Tracker "Keterangan" becomes a note on the document, unless the latest note already says the same.
+  const noted = [...r.marks.map((m) => ({ k: m.unitKey, t: m.typeId, n: m.note })), ...r.writes.map((w) => ({ k: w.unitKey, t: w.typeId, n: w.note }))].filter((x) => x.n);
+  if (noted.length) {
+    await query(
+      `insert into doc_notes (unit_id, permit_type_id, body, by_name)
+       select u, t, n, $4 from unnest($1::int[], $2::int[], $3::text[]) as x(u, t, n)
+       where n is distinct from (select body from doc_notes d where d.unit_id = x.u and d.permit_type_id = x.t order by created_at desc limit 1)`,
+      [noted.map((x) => uid(x.k)), noted.map((x) => x.t), noted.map((x) => x.n), `${byName} (tracker)`]);
   }
   plan.permits.update = upd.length;
   plan.permits.insert = ins.length;

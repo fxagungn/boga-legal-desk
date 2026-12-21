@@ -1,17 +1,17 @@
 // Dashboard › Compliance: overall %, per brand, per document type (tracker order or by %), outlets as a list or a
 // matrix, and the outlet drawer with every document, its prerequisites and the N/A / On Hold marks.
 import Link from "next/link";
-import { Ban, ExternalLink, Layers, PauseCircle } from "lucide-react";
+import { ExternalLink, Layers, MessageSquareText, PencilLine } from "lucide-react";
 import { listBrands } from "@/lib/ldms/permits";
 import {
-  complies, DOC_STATUS_BAR, DOC_STATUS_CHIP, DOC_STATUS_LABEL, emptyCounts, groupOf, pctTone, prereqState, STATUS_ORDER, summarize,
-  type DocStatus, type DocType, type UnitCompliance,
+  complies, DOC_STATUS_BAR, DOC_STATUS_CHIP, DOC_STATUS_LABEL, emptyCounts, groupOf, listDocNotes, pctTone, prereqState, STATUS_ORDER, summarize,
+  type DocNote, type DocStatus, type DocType, type UnitCompliance,
 } from "@/lib/ldms/compliance";
-import { formatDate } from "@/lib/time";
+import { formatDate, formatDateTime } from "@/lib/time";
 import { cx } from "@/components/ui";
 import { ActionDialog } from "@/components/actions";
 import { Drawer, MonoChip } from "@/components/ldms/bits";
-import { bulkNaAction, setNaAction } from "@/app/compliance-actions";
+import { bulkNaAction, updateDocAction } from "@/app/compliance-actions";
 
 export type ComplianceSP = { g?: string; scope?: string; oq?: string; st?: string; doc?: string; sort?: string; dsort?: string; u?: string; v?: string };
 const SCOPES: Record<string, string> = { outlet: "Outlet", central_kitchen: "Central Kitchen", korporat: "Korporat" };
@@ -44,7 +44,16 @@ const Legend = () => (
   </div>
 );
 
-export async function ComplianceBoard({ sp, units, types, editable, children }: { sp: ComplianceSP; units: UnitCompliance[]; types: DocType[]; editable: boolean; children?: React.ReactNode }) {
+/** Link within the dashboard's compliance section, keeping the current filters. */
+export function boardHref(sp: ComplianceSP) {
+  return (patch: Partial<ComplianceSP>) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...sp, ...patch })) if (v) p.set(k, v);
+    return `/dashboard${p.size ? `?${p}` : ""}#outlets`;
+  };
+}
+
+export async function ComplianceBoard({ sp, units, types, editable, top, children }: { sp: ComplianceSP; units: UnitCompliance[]; types: DocType[]; editable: boolean; top?: React.ReactNode; children?: React.ReactNode }) {
   const brands = editable ? await listBrands() : [];
   const q = (sp.oq ?? "").toLowerCase();
   const scope = sp.scope ?? "outlet"; // outlets by default; Central Kitchen / Korporat once their tracker exists
@@ -57,11 +66,8 @@ export async function ComplianceBoard({ sp, units, types, editable, children }: 
   rows = [...rows].sort((a, b) => sp.sort === "high" ? b.pct - a.pct || a.name.localeCompare(b.name) : sp.sort === "name" ? a.name.localeCompare(b.name) : a.pct - b.pct || a.name.localeCompare(b.name));
   const sel = sp.u ? units.find((u) => u.code === sp.u) ?? null : null;
 
-  const href = (patch: Partial<ComplianceSP>) => {
-    const p = new URLSearchParams();
-    for (const [k, v] of Object.entries({ ...sp, ...patch })) if (v) p.set(k, v);
-    return `/dashboard${p.size ? `?${p}` : ""}#compliance`;
-  };
+  const href = boardHref(sp);
+  const notes = sel ? await listDocNotes(sel.id) : [];
 
   const groups = [...new Set(units.map(groupOf))].sort();
   const byGroup = groups.map((g) => ({ g, ...summarize(scoped.filter((u) => groupOf(u) === g)) })).filter((x) => x.units > 0).sort((a, b) => a.pct - b.pct);
@@ -75,24 +81,11 @@ export async function ComplianceBoard({ sp, units, types, editable, children }: 
 
   return (
     <div id="compliance" className="space-y-5 scroll-mt-20">
-      <section className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr] [&>*]:min-w-0">
-        <div className="card p-5">
-          <div className="text-[11.5px] font-bold tracking-[0.6px] text-ink-2 uppercase">Compliance keseluruhan</div>
-          <div className="mt-2 flex flex-wrap items-baseline gap-x-2">
-            <span className={cx("font-mono text-[38px] leading-none font-semibold tracking-[-1px]", pctTone(sum.pct))}>{sum.pct}%</span>
-            <span className="text-[12.5px] text-ink-3">{sum.comply.toLocaleString("id-ID")} / {sum.total.toLocaleString("id-ID")} dokumen comply · {sum.units} outlet</span>
-          </div>
-          <div className="mt-3"><StackBar counts={sum.counts} total={sum.total} h="h-2.5" /></div>
-          <div className="mt-2.5"><Legend /></div>
-        </div>
-        <KpiLink label="Outlet 100% comply" value={`${sum.full}`} sub={`dari ${sum.units} outlet`} href={href({ st: undefined, sort: "high" })} />
-        <KpiLink label="Expired" value={sum.counts.expired.toLocaleString("id-ID")} sub={`dokumen · ${sum.counts.expiring.toLocaleString("id-ID")} segera habis`} tone="text-danger" href={href({ st: "expired", sort: undefined })} />
-        <KpiLink label="Belum ada data" value={sum.counts.missing.toLocaleString("id-ID")} sub={`dokumen · ${sum.counts.hold.toLocaleString("id-ID")} On Hold`} tone="text-[#9a3412]" href={href({ st: "missing", sort: undefined })} />
-      </section>
+      {top}
 
       <div className="grid gap-5 lg:grid-cols-2">
         <section className="card min-w-0 p-5">
-          <h2 className="text-[15px] font-extrabold tracking-[-0.2px]">Compliance per brand</h2>
+          <h2 className="font-display text-[19px] font-semibold">Compliance per brand</h2>
           <p className="text-[12px] text-ink-3">Terendah di atas. Klik untuk memfilter.</p>
           <ul className="mt-3 max-h-[380px] space-y-2.5 overflow-auto pr-1">
             {byGroup.map((b) => (
@@ -111,7 +104,7 @@ export async function ComplianceBoard({ sp, units, types, editable, children }: 
         <section className="card min-w-0 p-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h2 className="text-[15px] font-extrabold tracking-[-0.2px]">Per jenis dokumen</h2>
+              <h2 className="font-display text-[19px] font-semibold">Per jenis dokumen</h2>
               <p className="text-[12px] text-ink-3">Klik untuk melihat outlet yang belum comply.</p>
             </div>
             <div className="flex items-center gap-0.5 rounded-lg bg-bg p-0.5 text-[12px]" role="tablist" aria-label="Urutan dokumen">
@@ -145,14 +138,14 @@ export async function ComplianceBoard({ sp, units, types, editable, children }: 
 
       <section id="outlets" className="card overflow-hidden scroll-mt-20">
         <header className="flex flex-wrap items-center gap-2 px-5 py-3.5">
-          <h2 className="mr-1 text-[15px] font-extrabold">Outlet <span className="font-mono text-[12px] font-normal text-ink-3">{rows.length}</span></h2>
+          <h2 className="font-display mr-1 text-[19px] font-semibold">Outlet <span className="font-mono text-[12px] font-normal text-ink-3">{rows.length}</span></h2>
           <div className="flex items-center gap-0.5 rounded-lg bg-bg p-0.5 text-[12.5px]" role="tablist" aria-label="Tampilan">
             {[["", "Daftar"], ["matrix", "Matriks"]].map(([v, l]) => (
               <Link key={v} href={href({ v: v || undefined })} scroll={false} role="tab" aria-selected={(sp.v ?? "") === v}
                 className={cx("rounded-md px-2.5 py-1 font-semibold hover:no-underline", (sp.v ?? "") === v ? "bg-white text-ink shadow-sm" : "text-ink-3 hover:text-ink")}>{l}</Link>
             ))}
           </div>
-          <form method="get" action="/dashboard#compliance" className="flex min-w-[240px] flex-1 flex-wrap gap-2">
+          <form method="get" action="/dashboard#outlets" className="flex min-w-[240px] flex-1 flex-wrap gap-2">
             {sp.doc && <input type="hidden" name="doc" value={sp.doc} />}
             {sp.v && <input type="hidden" name="v" value={sp.v} />}
             {sp.dsort && <input type="hidden" name="dsort" value={sp.dsort} />}
@@ -188,7 +181,7 @@ export async function ComplianceBoard({ sp, units, types, editable, children }: 
           <div className="flex flex-wrap items-center gap-2 border-t border-line-2 px-5 py-2 text-[12px] text-ink-2">
             Filter aktif:{docFilter && <span className="rounded-md bg-brand-soft px-2 py-0.5 font-semibold text-brand-deep">{docFilter.name}{sp.st && sp.st !== "below" ? ` · ${DOC_STATUS_LABEL[sp.st as DocStatus]}` : " · belum comply"}</span>}
             {sp.g && <span className="rounded-md bg-mute-bg px-2 py-0.5 font-semibold">{sp.g}</span>}
-            <Link href="/dashboard#compliance" scroll={false} className="ml-auto font-semibold">Reset filter</Link>
+            <Link href="/dashboard#outlets" scroll={false} className="ml-auto font-semibold">Reset filter</Link>
           </div>
         )}
         {rows.length > 0 && sp.v === "matrix" ? <Matrix rows={rows} types={types} sp={sp} href={href} selId={sel?.id ?? null} />
@@ -221,7 +214,7 @@ export async function ComplianceBoard({ sp, units, types, editable, children }: 
         )}
       </section>
 
-      {sel && <UnitDrawer u={sel} types={types} closeHref={href({ u: undefined })} editable={editable} />}
+      {sel && <UnitDrawer u={sel} types={types} notes={notes} closeHref={href({ u: undefined })} editable={editable} />}
     </div>
   );
 }
@@ -282,24 +275,15 @@ function Matrix({ rows, types, sp, href, selId }: { rows: UnitCompliance[]; type
   );
 }
 
-function KpiLink({ label, value, sub, tone, href }: { label: string; value: string; sub?: string; tone?: string; href: string }) {
-  return (
-    <Link href={href} scroll={false} className="card block p-5 hover:border-ink-3 hover:no-underline">
-      <div className="text-[11.5px] font-bold tracking-[0.6px] text-ink-2 uppercase">{label}</div>
-      <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5"><span className={cx("font-mono text-[28px] leading-none font-semibold tracking-[-0.5px]", tone ?? "text-ink")}>{value}</span>{sub && <span className="text-[12px] text-ink-3">{sub}</span>}</div>
-    </Link>
-  );
-}
-
-function UnitDrawer({ u, types, closeHref, editable }: { u: UnitCompliance; types: DocType[]; closeHref: string; editable: boolean }) {
+function UnitDrawer({ u, types, notes, closeHref, editable }: { u: UnitCompliance; types: DocType[]; notes: DocNote[]; closeHref: string; editable: boolean }) {
   const typeById = new Map(types.map((t) => [t.id, t]));
   return (
     <Drawer closeHref={closeHref} label={`Compliance ${u.name}`} header={
       <>
-        <div className="font-mono text-[12px] font-semibold text-ink-3">{u.code} · {groupOf(u)}{u.city ? ` · ${u.city}` : ""}</div>
-        <h2 className="mt-1 text-[19px] leading-snug font-bold">{u.name}</h2>
+        <div className="font-code text-[12px] text-ink-3">{u.code} · {groupOf(u)}{u.city ? ` · ${u.city}` : ""}</div>
+        <h2 className="font-display mt-1 text-[22px] leading-snug font-semibold">{u.name}</h2>
         <div className="mt-2 flex items-baseline gap-2">
-          <span className={cx("font-mono text-[26px] leading-none font-semibold", pctTone(u.pct))}>{u.pct}%</span>
+          <span className={cx("font-display text-[30px] leading-none font-semibold", pctTone(u.pct))}>{u.pct}%</span>
           <span className="text-[13px] text-ink-2">{u.comply} dari {u.total} dokumen comply</span>
         </div>
         <div className="mt-2.5"><StackBar counts={u.counts} total={u.total} /></div>
@@ -310,49 +294,66 @@ function UnitDrawer({ u, types, closeHref, editable }: { u: UnitCompliance; type
         {u.docs.map((d) => {
           const t = typeById.get(d.typeId);
           const pre = t && t.prereq_days !== null ? prereqState(u, t, types) : null;
+          const history = notes.filter((x) => x.permit_type_id === d.typeId);
+          const mark = d.status === "na" ? "na" : d.status === "hold" ? "hold" : "clear";
           return (
-            <li key={d.typeId} className={cx("flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5 pr-4", d.parentId ? "bg-[#fafbfc] pl-9" : "pl-4")}>
-              <div className="min-w-0 flex-1">
-                <div className={cx("text-ink", d.parentId ? "text-[13px] font-medium" : "font-semibold")}>
-                  {d.trackerNo && <span className="mr-1.5 font-mono text-[11px] text-ink-3">{d.trackerNo}</span>}{d.typeName}
-                </div>
-                <div className="text-[12px] text-ink-3">
-                  {d.status === "na" ? <>Tidak wajib untuk outlet ini{d.note ? ` · ${d.note}` : ""}</>
-                    : d.status === "hold" ? <>On Hold{d.note ? ` · ${d.note}` : ""}</>
-                    : d.status === "missing" ? "Belum diinput tim Legal"
-                    : <>{d.issue ? `Terbit ${formatDate(d.issue)} · ` : ""}{d.expiry ? `berlaku s.d. ${formatDate(d.expiry)}` : "tanpa masa berlaku"}{d.pic ? ` · PIC ${d.pic.split(" ")[0]}` : ""}{d.status === "expired" && d.renewal === "submitted" ? " · renewal submitted" : ""}{d.note ? ` · ${d.note}` : ""}</>}
-                </div>
-                {pre && !complies(d.status) && (
-                  <div className={cx("mt-1 text-[11.5px]", pre.ready ? "text-ok" : "text-[#8a5a0b]")}>
-                    {pre.ready
-                      ? <>Prasyarat lengkap{pre.from ? ` · bisa diurus mulai ${formatDate(pre.from)}` : ""} ({pre.days} hari setelah prasyarat selesai)</>
-                      : <>Menunggu prasyarat: {pre.open.join(", ")}{pre.next ? ` · urus berurutan, berikutnya ${pre.next}` : ""}</>}
+            <li key={d.typeId} className={cx("py-2.5 pr-4", d.parentId ? "bg-[#fafbfc] pl-9" : "pl-4")}>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <div className="min-w-0 flex-1">
+                  <div className={cx("text-ink", d.parentId ? "text-[13px] font-medium" : "font-semibold")}>
+                    {d.trackerNo && <span className="mr-1.5 text-[11px] text-ink-3 tabular-nums">{d.trackerNo}</span>}{d.typeName}
                   </div>
-                )}
+                  <div className="text-[12px] text-ink-3">
+                    {d.status === "na" ? "Tidak wajib untuk outlet ini"
+                      : d.status === "hold" ? "On Hold"
+                      : d.status === "missing" ? "Belum diinput tim Legal"
+                      : <>{d.issue ? `Terbit ${formatDate(d.issue)} · ` : ""}{d.expiry ? `berlaku s.d. ${formatDate(d.expiry)}` : "tanpa masa berlaku"}{d.pic ? ` · PIC ${d.pic.split(" ")[0]}` : ""}{d.status === "expired" && d.renewal === "submitted" ? " · renewal submitted" : ""}</>}
+                  </div>
+                </div>
+                <MonoChip cls={DOC_STATUS_CHIP[d.status]}>{DOC_STATUS_LABEL[d.status]}</MonoChip>
+                <div className="flex gap-1">
+                  {d.permitCode && <Link href={`/perizinan?pic=all&d=${d.permitCode}`} className="btn btn-ghost btn-sm h-7 text-[12px]" aria-label={`Buka izin ${d.typeName}`}><ExternalLink size={12} /></Link>}
+                  {editable && (
+                    <ActionDialog action={updateDocAction} id={0} trigger={<><PencilLine size={12} /> Perbarui</>} triggerClass="btn btn-ghost btn-sm h-7 text-[12px]"
+                      title={`${d.typeName} · ${u.name}`} desc="Ubah status dokumen dan/atau tambahkan keterangan. Setiap perubahan tercatat di riwayat." submit="Simpan">
+                      <input type="hidden" name="unit_id" value={u.id} /><input type="hidden" name="type_id" value={d.typeId} />
+                      <fieldset className="grid gap-1.5">
+                        <legend className="label">Status</legend>
+                        {[["clear", d.permitCode ? "Ikuti data izin (Aktif / Expired)" : "Belum ada (kosongkan tanda)"], ["hold", "On Hold — sedang diurus, belum comply"], ["na", "Tidak wajib (N/A) — dihitung comply"]].map(([v, l]) => (
+                          <label key={v} className="flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-[13px] has-[:checked]:border-brand has-[:checked]:bg-brand-subtle">
+                            <input type="radio" name="status" value={v} defaultChecked={v === mark} /> {l}
+                          </label>
+                        ))}
+                      </fieldset>
+                      <div className="mt-3">
+                        <label className="label" htmlFor={`dn-${u.id}-${d.typeId}`}>Keterangan</label>
+                        <textarea id={`dn-${u.id}-${d.typeId}`} name="note" rows={3} className="input" placeholder="mis. Menunggu jadwal pelatihan hygiene dari Dinkes, target Januari" />
+                      </div>
+                      {history.length > 0 && (
+                        <div className="mt-3">
+                          <div className="label">Riwayat keterangan</div>
+                          <ul className="max-h-48 space-y-2 overflow-auto text-[12.5px]">
+                            {history.map((h) => <li key={h.id} className="rounded-lg bg-bg px-3 py-2"><div className="text-ink">{h.body}</div><div className="mt-0.5 text-[11.5px] text-ink-3">{h.by_name} · {formatDateTime(h.created_at)}</div></li>)}
+                          </ul>
+                        </div>
+                      )}
+                    </ActionDialog>
+                  )}
+                </div>
               </div>
-              <MonoChip cls={DOC_STATUS_CHIP[d.status]}>{DOC_STATUS_LABEL[d.status]}</MonoChip>
-              <div className="flex w-full justify-end gap-1 sm:w-auto">
-                {d.permitCode && <Link href={`/perizinan?pic=all&d=${d.permitCode}`} className="btn btn-ghost btn-sm h-7 text-[12px]">Buka <ExternalLink size={12} /></Link>}
-                {editable && (d.status === "na" || d.status === "hold") && (
-                  <ActionDialog action={setNaAction} id={0} trigger="Hapus tanda" triggerClass="btn btn-ghost btn-sm h-7 text-[12px]" title={`Hapus tanda: ${d.typeName}`} desc={`${d.typeName} kembali dihitung dari data izinnya untuk ${u.name}.`} submit="Hapus tanda">
-                    <input type="hidden" name="unit_id" value={u.id} /><input type="hidden" name="type_id" value={d.typeId} /><input type="hidden" name="mode" value="clear" />
-                  </ActionDialog>
-                )}
-                {editable && (d.status === "missing" || d.status === "expired" || d.status === "hold") && (
-                  <ActionDialog action={setNaAction} id={0} trigger={<><Ban size={12} /> N/A</>} triggerClass="btn btn-ghost btn-sm h-7 text-[12px]" title={`Tidak wajib: ${d.typeName}`} desc={`Dokumen ini tidak wajib untuk ${u.name} dan dihitung comply.`} submit="Tandai tidak wajib">
-                    <input type="hidden" name="unit_id" value={u.id} /><input type="hidden" name="type_id" value={d.typeId} /><input type="hidden" name="kind" value="na" />
-                    <label className="label" htmlFor={`na-${u.id}-${d.typeId}`}>Keterangan</label>
-                    <input id={`na-${u.id}-${d.typeId}`} name="note" className="input" placeholder="mis. Outlet tidak menjual minuman beralkohol" />
-                  </ActionDialog>
-                )}
-                {editable && d.status === "missing" && (
-                  <ActionDialog action={setNaAction} id={0} trigger={<><PauseCircle size={12} /> Hold</>} triggerClass="btn btn-ghost btn-sm h-7 text-[12px]" title={`On Hold: ${d.typeName}`} desc={`Dokumen sedang diurus untuk ${u.name}. On Hold tetap dihitung belum comply.`} submit="Tandai On Hold">
-                    <input type="hidden" name="unit_id" value={u.id} /><input type="hidden" name="type_id" value={d.typeId} /><input type="hidden" name="kind" value="hold" />
-                    <label className="label" htmlFor={`hd-${u.id}-${d.typeId}`}>Keterangan</label>
-                    <input id={`hd-${u.id}-${d.typeId}`} name="note" className="input" placeholder="mis. Menunggu jadwal pelatihan hygiene" />
-                  </ActionDialog>
-                )}
-              </div>
+              {d.note && (
+                <p className="mt-1.5 flex gap-1.5 rounded-lg bg-[#f6f7f9] px-2.5 py-1.5 text-[12.5px] text-ink-2">
+                  <MessageSquareText size={13} className="mt-0.5 shrink-0 text-ink-3" aria-hidden="true" />
+                  <span>{d.note}{d.noteBy && <span className="text-ink-3"> — {d.noteBy.split(" ")[0]}{d.noteAt ? `, ${formatDate(d.noteAt)}` : ""}{history.length > 1 ? ` · ${history.length} catatan` : ""}</span>}</span>
+                </p>
+              )}
+              {pre && !complies(d.status) && (
+                <div className={cx("mt-1 text-[11.5px]", pre.ready ? "text-ok" : "text-[#8a5a0b]")}>
+                  {pre.ready
+                    ? <>Prasyarat lengkap{pre.from ? ` · bisa diurus mulai ${formatDate(pre.from)}` : ""} ({pre.days} hari setelah prasyarat selesai)</>
+                    : <>Menunggu prasyarat: {pre.open.join(", ")}{pre.next ? ` · urus berurutan, berikutnya ${pre.next}` : ""}</>}
+                </div>
+              )}
             </li>
           );
         })}

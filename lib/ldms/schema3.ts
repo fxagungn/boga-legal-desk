@@ -256,5 +256,17 @@ export const LDMS_ONCE: { key: string; sql: string[] }[] = [
     `delete from brands b where b.name ilike 'crepes o%butter' and not exists (select 1 from units u where u.brand_id = b.id)
        and not exists (select 1 from agreements a where a.brand_id = b.id)`,
   ] },
+  // After the tracker import (Dec 2026) every permit on record is real. Remove the remaining sample permits and the sample
+  // leftovers on records the import took over: generated numbers, renewal progress, sample somasi and notes.
+  { key: "once_demo_permits_cleanup_v17", sql: [
+    `delete from notes where entity = 'permit' and (body like '[Contoh]%' or entity_id in (select id from permits where is_demo))`,
+    `delete from files where entity = 'permit' and entity_id in (select id from permits where is_demo)`,
+    `delete from reminders where entity = 'permit' and entity_id in (select id from permits where is_demo)`,
+    `delete from permits where is_demo`,
+    `update permits set requires_ack = false, somasi_text = null, somasi_at = null, somasi_by = null, ack_by = null, ack_at = null, ack_via = null
+     where somasi_text in ('Somasi I — pengelola mal: signage tanpa izin reklame berlaku, diminta diturunkan dalam 7 hari.',
+       'Teguran tertulis Dinas Kesehatan: Sertifikat Laik Sehat belum diperpanjang saat sidak.')`,
+    `update permits p set number = null, renewal_status = 'belum', renewal_eta = null where p.number ~ '^[A-Z0-9]+/[A-Z0-9]+/[0-9]{4}/[0-9]{3}$' and split_part(p.number, '/', 2) = (select u.code from units u where u.id = p.unit_id) and split_part(p.number, '/', 1) = (select t.code from permit_types t where t.id = p.permit_type_id)`,
+  ] },
   { key: "once_principal_brands_v14", sql: [`update brands set has_principal = true where name in ('Pepper Lunch', 'Hikiniku to Come', 'Kintan Buffet')`] },
 ];

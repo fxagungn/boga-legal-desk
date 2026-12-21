@@ -278,7 +278,12 @@ export async function applyTrackerImport(outlets: TrackerOutlet[], picText: stri
   const pic = (w: PermitWrite) => r.picMap.get(w.pic) ?? null;
   if (upd.length) {
     await query(
-      `update permits p set issue_date = x.issue, expiry_date = x.expiry, cost_actual = coalesce(x.cost, p.cost_actual), pic_id = coalesce(x.pic, p.pic_id),
+      `update permits p set issue_date = x.issue, expiry_date = x.expiry, cost_actual = coalesce(x.cost, p.cost_actual),
+         pic_id = case when p.is_demo then x.pic else coalesce(x.pic, p.pic_id) end,
+         -- A sample record taken over by the tracker keeps none of its sample details.
+         number = case when p.is_demo then null else p.number end,
+         renewal_status = case when p.is_demo then 'belum' else p.renewal_status end, renewal_eta = case when p.is_demo then null else p.renewal_eta end,
+         requires_ack = case when p.is_demo then false else p.requires_ack end, somasi_text = case when p.is_demo then null else p.somasi_text end,
          remark = nullif(x.note, ''), is_demo = false, updated_at = now(), updated_by = $8
        from unnest($1::int[], $2::date[], $3::date[], $4::numeric[], $5::int[], $6::text[], $7::int[]) as x(id, issue, expiry, cost, pic, note, dummy)
        where p.id = x.id`,

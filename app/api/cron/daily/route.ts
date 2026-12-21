@@ -32,6 +32,13 @@ export async function GET(req: NextRequest) {
   const dow = new Date(Date.now() + 7 * 3600_000).getUTCDay();
   if (dow === 1 && flows.reminder.digestEnabled) await step("digest", () => sendWeeklyDigest());
 
+  // Knowledge Base learns from new Repository documents (drafts wait for review in Insight & Pelajaran).
+  const { aiReady } = await import("@/lib/ai");
+  if ((await aiReady()).ok) {
+    const { draftLessons } = await import("@/lib/ldms/kbai");
+    await step("kbDrafts", () => draftLessons(null, 15));
+  }
+
   if (flows.drive.folderId) {
     await step("driveIndex", () => drive.indexDrive());
     await step("driveMirror", () => drive.mirrorToDrive());

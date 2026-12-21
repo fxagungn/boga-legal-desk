@@ -1,22 +1,24 @@
 import Link from "next/link";
-import { AlertTriangle, Plus } from "lucide-react";
+import { AlertTriangle, ArrowRight, Plus } from "lucide-react";
 import { redirect } from "next/navigation";
 import { daysText, inWindow, listPermits, needsAck, RENEWAL_LABEL, TIME_CHIP, timeStatus, type PermitRow } from "@/lib/ldms/permits";
-import { listCases } from "@/lib/ldms/cases";
-import { complianceMatrix, groupOf, pctBar, pctTone, summarize } from "@/lib/ldms/compliance";
+import { listCases, RISK_CHIP } from "@/lib/ldms/cases";
+import { agreementAlerts, listAgreements, type AgreementRow } from "@/lib/ldms/agreements";
+import { listInspections, type InspectionRow } from "@/lib/ldms/history";
+import { complianceMatrix } from "@/lib/ldms/compliance";
 import { can, getAccessCtx, isSuperAdmin } from "@/lib/access";
 import { currentMember } from "@/lib/repo";
 import { NAV_ITEMS } from "@/lib/nav";
 import { cx } from "@/components/ui";
 import { GlobalSearch } from "@/components/dashboard/GlobalSearch";
+import { ComplianceBoard, type ComplianceSP } from "@/components/dashboard/ComplianceBoard";
 
 export const dynamic = "force-dynamic";
 
 const urgency = (p: PermitRow) => (needsAck(p) ? -1000 : 0) + (p.days ?? 1e6);
-const isOverdue = (p: PermitRow) => p.days !== null && p.days < 0;
-const due30 = (p: PermitRow) => p.days !== null && p.days >= 0 && p.days <= 30;
+const RISKS = ["Critical", "Tinggi", "Sedang", "Rendah"] as const;
 
-export default async function Dashboard({ searchParams }: { searchParams: Promise<{ denied?: string; q?: string }> }) {
+export default async function Dashboard({ searchParams }: { searchParams: Promise<{ denied?: string; q?: string } & ComplianceSP> }) {
   const me = (await currentMember())!;
   const access = await getAccessCtx();
   const canView = (m: Parameters<typeof can>[2]) => can(access, me, m, "view");
@@ -26,34 +28,17 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     redirect(first?.href ?? "/settings");
   }
   const sp = await searchParams;
-  const permitOk = canView("permit");
-  const [permits, cases, matrix] = await Promise.all([
-    permitOk ? listPermits() : Promise.resolve([] as PermitRow[]), canView("cases") ? listCases() : Promise.resolve([]),
+  const permitOk = canView("permit"), agrOk = canView("agreement"), inspOk = canView("inspection"), casesOk = canView("cases");
+  const [permits, cases, matrix, agreements, inspections] = await Promise.all([
+    permitOk ? listPermits() : Promise.resolve([] as PermitRow[]),
+    casesOk ? listCases() : Promise.resolve([]),
     permitOk ? complianceMatrix() : Promise.resolve(null),
+    agrOk ? listAgreements() : Promise.resolve([] as AgreementRow[]),
+    inspOk ? listInspections() : Promise.resolve([] as InspectionRow[]),
   ]);
+  const alerts = agrOk ? await agreementAlerts(agreements) : [];
   const openCases = cases.filter((c) => c.status !== "selesai");
-
-  const overdue = permits.filter(isOverdue);
-  const soon = permits.filter(due30);
-  const ackNeeded = permits.filter((p) => p.requires_ack);
-  const acked = ackNeeded.filter((p) => p.ack_at);
-  const comp = matrix ? summarize(matrix.units) : null;
-  const compliance = comp?.pct ?? 100;
-
-  const buckets = [
-    { label: "Overdue", t: "overdue", n: overdue.length, fg: "text-danger", bar: "#C81E1E" },
-    { label: "≤7 hari", t: "d30", n: permits.filter((p) => p.days !== null && p.days >= 0 && p.days <= 7).length, fg: "text-danger-hover", bar: "#E26A6A" },
-    { label: "8-30 hari", t: "d30", n: permits.filter((p) => p.days !== null && p.days > 7 && p.days <= 30).length, fg: "text-[#8a5a0b]", bar: "#E9A93C" },
-    { label: "31-60 hari", t: "", n: permits.filter((p) => p.days !== null && p.days > 30 && p.days <= 60).length, fg: "text-[#6b5c10]", bar: "#D9CE72" },
-    { label: "Aman (>60 hari)", t: "", n: permits.filter((p) => p.days === null || p.days > 60).length, fg: "text-[#3f5a4d]", bar: "#BFCCC4" },
-  ];
-  const maxB = Math.max(1, ...buckets.map((b) => b.n));
-
-  // Compliance per brand: Active + N/A documents over all documents counted (see /compliance).
-  const brandRows = matrix
-    ? [...new Set(matrix.units.map(groupOf))].map((name) => ({ name, ...summarize(matrix.units.filter((u) => groupOf(u) === name)) })).sort((a, b) => a.pct - b.pct)
-    : [];
-
+  const overdue = permits.filter((p) => p.days !== null && p.days < 0);
   const action = permits.filter((p) => inWindow(p) || needsAck(p)).sort((a, b) => urgency(a) - urgency(b));
 
   const wib = new Date(Date.now() + 7 * 3600_000);
@@ -62,8 +47,9 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const today = new Intl.DateTimeFormat("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(new Date());
   const parts = [
     permitOk && action.length ? `${action.length} izin perlu tindakan` : null,
-    permitOk && overdue.length ? `${overdue.length} sudah kedaluwarsa` : null,
+    permitOk && overdue.length ? `${overdue.length} izin kedaluwarsa` : null,
     openCases.length ? `${openCases.length} case berjalan` : null,
+    openCases.some((c) => c.risk === "Critical") ? `${openCases.filter((c) => c.risk === "Critical").length} case Critical` : null,
   ].filter(Boolean);
   const summary = parts.length ? `Hari ini: ${parts.join(" · ")}.` : "Tidak ada yang mendesak hari ini.";
   const canEdit = (m: Parameters<typeof can>[2]) => can(access, me, m, "edit");
@@ -72,6 +58,74 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     canEdit("cases") ? { href: "/cases?new=1", label: "Case baru", icon: <Plus size={14} />, primary: false } : null,
     canEdit("inspection") ? { href: "/pemeriksaan?new=1", label: "Catat pemeriksaan", icon: <Plus size={14} />, primary: false } : null,
   ].filter((x) => x !== null) as { href: string; label: string; icon: React.ReactElement; primary: boolean }[];
+
+  // Data Record summaries.
+  const buckets = [
+    { label: "Overdue", t: "overdue", n: overdue.length, bar: "#C81E1E" },
+    { label: "≤30 hari", t: "d30", n: permits.filter((p) => p.days !== null && p.days >= 0 && p.days <= 30).length, bar: "#E9A93C" },
+    { label: "31-90 hari", t: "", n: permits.filter((p) => p.days !== null && p.days > 30 && p.days <= 90).length, bar: "#D9CE72" },
+    { label: ">90 hari", t: "", n: permits.filter((p) => p.days === null || p.days > 90).length, bar: "#BFCCC4" },
+  ];
+  const maxB = Math.max(1, ...buckets.map((b) => b.n));
+  const activeAgr = agreements.filter((a) => a.status === "aktif");
+  const agrEnding = activeAgr.filter((a) => a.days !== null && a.days >= 0 && a.days <= 90);
+  const agrLapsed = activeAgr.filter((a) => a.days !== null && a.days < 0);
+  const yearAgo = new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
+  const insp12 = inspections.filter((i) => i.insp_date >= yearAgo);
+  const inspOpen = inspections.filter((i) => !i.closed_at && i.result !== "Sesuai");
+  const year = String(wib.getUTCFullYear());
+
+  const dataRecord = (
+      (permitOk || agrOk || inspOk || casesOk) && (
+        <section aria-label="Data Record">
+          <h2 className="mb-3 text-[11.5px] font-bold tracking-[0.8px] text-ink-3 uppercase">Data Record</h2>
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4 [&>*]:min-w-0">
+            {permitOk && (
+              <Panel title="Permit & License" href="/perizinan?pic=all" stat={permits.length} statLabel="izin tercatat">
+                <ul className="space-y-2">
+                  {buckets.map((b) => (
+                    <li key={b.label}>
+                      <Link href={b.t ? `/perizinan?t=${b.t}&pic=all` : "/perizinan?pic=all"} className="grid grid-cols-[70px_1fr_36px] items-center gap-2 hover:no-underline">
+                        <span className="font-mono text-[11.5px] font-semibold text-ink-2">{b.label}</span>
+                        <span className="h-[14px] overflow-hidden rounded bg-mute-bg"><span className="block h-full rounded" style={{ width: `${Math.max(3, Math.round((b.n / maxB) * 100))}%`, background: b.bar }} /></span>
+                        <span className="text-right font-mono text-[13px] font-semibold text-ink">{b.n}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <Line href="/perizinan?t=aksi&pic=all" label="Perlu tindakan" value={action.length} tone={action.length ? "text-danger" : undefined} />
+              </Panel>
+            )}
+            {agrOk && (
+              <Panel title="MLA · ULA · PKS" href="/perjanjian" stat={activeAgr.length} statLabel="perjanjian aktif">
+                <Line href="/perjanjian?tab=MLA" label="MLA aktif" value={activeAgr.filter((a) => a.kind === "MLA").length} />
+                <Line href="/perjanjian?tab=ULA" label="ULA/SULA aktif" value={activeAgr.filter((a) => a.kind === "ULA").length} />
+                <Line href="/perjanjian?tab=PKS" label="PKS/NDA/KOL aktif" value={activeAgr.filter((a) => a.kind === "PKS").length} />
+                <Line href="/perjanjian" label="Berakhir ≤90 hari" value={agrEnding.length} tone={agrEnding.length ? "text-[#8a5a0b]" : undefined} />
+                <Line href="/perjanjian" label="Lewat masa berlaku" value={agrLapsed.length} tone={agrLapsed.length ? "text-danger" : undefined} />
+                <Line href="/perjanjian" label="Peringatan validator" value={alerts.length} tone={alerts.some((a) => a.level === "bad") ? "text-danger" : undefined} />
+              </Panel>
+            )}
+            {inspOk && (
+              <Panel title="Government Inspection" href="/pemeriksaan" stat={insp12.length} statLabel="pemeriksaan 12 bulan">
+                <Line href="/pemeriksaan" label="Tindak lanjut terbuka" value={inspOpen.length} tone={inspOpen.length ? "text-[#8a5a0b]" : undefined} />
+                <Line href="/pemeriksaan" label="Temuan mayor (12 bln)" value={insp12.filter((i) => i.result === "Temuan mayor").length} />
+                <Line href="/pemeriksaan" label="Sanksi administratif (12 bln)" value={insp12.filter((i) => i.result === "Sanksi administratif").length} tone={insp12.some((i) => i.result === "Sanksi administratif") ? "text-danger" : undefined} />
+                <Line href="/pemeriksaan" label="Sesuai (12 bln)" value={insp12.filter((i) => i.result === "Sesuai").length} />
+              </Panel>
+            )}
+            {casesOk && (
+              <Panel title="Cases" href="/cases" stat={openCases.length} statLabel="case berjalan">
+                {RISKS.map((r) => (
+                  <Line key={r} href="/cases" label={<><span className={cx("mr-1.5 inline-block rounded px-1.5 py-px text-[10.5px] font-bold", RISK_CHIP[r])}>{r}</span>berjalan</>} value={openCases.filter((c) => c.risk === r).length} />
+                ))}
+                <Line href="/cases?s=semua" label={`Selesai ${year}`} value={cases.filter((c) => c.status === "selesai" && (c.closed_at ?? "").startsWith(year)).length} />
+              </Panel>
+            )}
+          </div>
+        </section>
+      )
+  );
 
   return (
     <div className="space-y-5">
@@ -92,62 +146,14 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 
       <GlobalSearch initialQuery={sp.q ?? ""} />
 
-      {(permitOk || canView("cases")) && (
-        <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Ringkasan">
-          {permitOk && <>
-            <Kpi dot="bg-danger" label="Kedaluwarsa" value={overdue.length} tone="text-danger" href="/perizinan?t=overdue&pic=all" />
-            <Kpi dot="bg-[#e9a93c]" label="≤30 hari" value={soon.length} href="/perizinan?t=d30&pic=all" />
-            <Kpi dot="bg-ok" label="Compliance" value={`${compliance}%`} href="/compliance" />
-          </>}
-          {canView("cases") ? <Kpi dot="bg-ink" label="Case aktif" value={openCases.length} tone={openCases.some((c) => c.risk === "Tinggi") ? "text-danger" : undefined} href="/cases" />
-            : permitOk && <Kpi dot="bg-ink" label="Somasi di-ack" value={`${acked.length}/${ackNeeded.length}`} href="/perizinan?t=somasi&pic=all" />}
-        </section>
-      )}
-
-      {permitOk && (
-        <div className="grid gap-5 lg:grid-cols-2">
-          <section className="card p-5">
-            <h2 className="text-[15px] font-extrabold tracking-[-0.2px]">Pipeline kedaluwarsa</h2>
-            <ul className="mt-4 space-y-3">
-              {buckets.map((b) => (
-                <li key={b.label}>
-                  <Link href={b.t ? `/perizinan?t=${b.t}&pic=all` : "/perizinan?pic=all"} className="grid grid-cols-[92px_1fr_40px] items-center gap-3 hover:no-underline">
-                    <span className={cx("font-mono text-[12px] font-semibold leading-tight", b.fg)}>{b.label}</span>
-                    <span className="h-[22px] overflow-hidden rounded-md bg-mute-bg"><span className="block h-full rounded-md" style={{ width: `${Math.max(4, Math.round((b.n / maxB) * 100))}%`, background: b.bar }} /></span>
-                    <span className="text-right font-mono text-[14px] font-semibold text-ink">{b.n}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <section className="card p-5">
-            <div className="flex items-baseline justify-between gap-2">
-              <h2 className="text-[15px] font-extrabold tracking-[-0.2px]">Compliance per brand</h2>
-              <Link href="/compliance" className="text-[13px] font-semibold">Per outlet</Link>
-            </div>
-            <ul className="mt-4 max-h-[300px] space-y-3 overflow-auto pr-1">
-              {brandRows.map((b) => (
-                <li key={b.name}>
-                  <Link href={`/compliance?g=${encodeURIComponent(b.name)}`} className="group block hover:no-underline">
-                    <div className="flex items-baseline justify-between text-[13px]">
-                      <span className="font-semibold text-ink group-hover:text-brand">{b.name} <span className="font-normal text-ink-3">· {b.units} unit</span></span>
-                      <span className={cx("font-mono text-[12px] font-semibold", pctTone(b.pct))}>{b.pct}%</span>
-                    </div>
-                    <div className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-mute-bg"><div className={cx("h-full rounded-full", pctBar(b.pct))} style={{ width: `${b.pct}%` }} /></div>
-                  </Link>
-                </li>
-              ))}
-              {brandRows.length === 0 && <li className="text-[13px] text-ink-3">Registry masih kosong.</li>}
-            </ul>
-          </section>
-        </div>
-      )}
+      {matrix ? (
+        <ComplianceBoard sp={sp} units={matrix.units} types={matrix.types} editable={canEdit("permit") && me.role !== "viewer"}>{dataRecord}</ComplianceBoard>
+      ) : dataRecord}
 
       {permitOk && action.length > 0 && (
         <section className="card overflow-hidden">
           <header className="flex items-center justify-between gap-3 px-5 py-3.5">
-            <h2 className="text-[15px] font-extrabold tracking-[-0.2px]">Butuh tindakan</h2>
+            <h2 className="text-[15px] font-extrabold tracking-[-0.2px]">Izin butuh tindakan</h2>
             <Link href="/perizinan?t=aksi&pic=all" className="text-[13px] font-semibold">Lihat semua ({action.length})</Link>
           </header>
           <ul className="divide-y divide-line-2 border-t border-line-2">
@@ -169,11 +175,24 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   );
 }
 
-function Kpi({ dot, label, value, tone, href }: { dot: string; label: string; value: React.ReactNode; tone?: string; href: string }) {
+function Panel({ title, href, stat, statLabel, children }: { title: string; href: string; stat: number; statLabel: string; children: React.ReactNode }) {
   return (
-    <Link href={href} className="card block p-4 transition-colors hover:border-ink-3 hover:no-underline md:p-5">
-      <div className="flex items-center gap-2 text-[11.5px] font-bold tracking-[0.6px] text-ink-2 uppercase"><span className={cx("h-2 w-2 rounded-full", dot)} aria-hidden="true" />{label}</div>
-      <div className={cx("mt-2 font-mono text-[28px] leading-none font-semibold tracking-[-1px]", tone ?? "text-ink")}>{value}</div>
+    <section className="card flex flex-col p-5">
+      <div className="flex items-baseline justify-between gap-2">
+        <h3 className="text-[14px] font-extrabold tracking-[-0.2px]">{title}</h3>
+        <Link href={href} className="inline-flex items-center gap-1 text-[12.5px] font-semibold">Buka <ArrowRight size={13} /></Link>
+      </div>
+      <div className="mt-2 flex items-baseline gap-1.5"><span className="font-mono text-[26px] leading-none font-semibold tracking-[-0.5px]">{stat.toLocaleString("id-ID")}</span><span className="text-[12px] text-ink-3">{statLabel}</span></div>
+      <div className="mt-3 space-y-1.5 border-t border-line-2 pt-3">{children}</div>
+    </section>
+  );
+}
+
+function Line({ href, label, value, tone }: { href: string; label: React.ReactNode; value: number; tone?: string }) {
+  return (
+    <Link href={href} className="flex items-center justify-between gap-2 rounded-md px-1 py-0.5 text-[13px] text-ink-2 hover:bg-[#fafbfc] hover:no-underline">
+      <span className="min-w-0 truncate">{label}</span>
+      <span className={cx("font-mono text-[13px] font-semibold", tone ?? "text-ink")}>{value.toLocaleString("id-ID")}</span>
     </Link>
   );
 }

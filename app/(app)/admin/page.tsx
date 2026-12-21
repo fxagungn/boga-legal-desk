@@ -18,6 +18,8 @@ import { Banner } from "@/components/ldms/bits";
 import { TeamSystem } from "@/components/admin/TeamSystem";
 import { Cohorts } from "@/components/admin/Cohorts";
 import { ImportPanel } from "@/components/admin/ImportPanel";
+import { TrackerImport } from "@/components/admin/TrackerImport";
+import { getTrackerPicMap } from "@/app/tracker-actions";
 import { getCaseConfig } from "@/lib/ldms/cases";
 import * as X from "@/app/admin-actions";
 
@@ -111,9 +113,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
 }
 
 async function ImportTab() {
-  const demo = await query<{ n: number }>(`select count(*)::int as n from agreements where is_demo`);
+  const [demo, picMap, last] = await Promise.all([
+    query<{ n: number }>(`select count(*)::int as n from agreements where is_demo`),
+    getTrackerPicMap(),
+    getKV<{ at: string; by: string; file: string; outlets: number }>("tracker_import"),
+  ]);
   return (
     <div className="space-y-4">
+      <TrackerImport picMap={picMap} last={last ? `${new Date(last.at).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} · ${last.by} · ${last.file} (${last.outlets} outlet)` : null} />
       <section className="card p-5">
         <h2 className="text-[15px] font-extrabold">Impor dokumen</h2>
         <p className="mt-1 text-[13px] text-ink-2">Memasukkan paket dokumen (MLA, ULA/SULA, PKS/NDA/KOL, Legal Opinion) beserta file PDF-nya sekaligus. Paket berisi <code>manifest.json</code> yang menyebut data tiap dokumen dan file mana yang dilampirkan.</p>

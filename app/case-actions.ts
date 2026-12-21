@@ -56,7 +56,7 @@ export async function saveCaseAction(_: Result, f: FormData): Promise<Result> {
     const title = str(f, "title");
     if (!title) throw new Error("Judul case wajib diisi.");
     if (!cfg.categories.includes(category)) throw new Error("Pilih kategori case.");
-    const risk = ["Rendah", "Sedang", "Tinggi"].includes(str(f, "risk")) ? str(f, "risk") : "Sedang";
+    const risk = ["Rendah", "Sedang", "Tinggi", "Critical"].includes(str(f, "risk")) ? str(f, "risk") : "Sedang";
     const status = str(f, "status");
     const vals = [
       category, title, Number(str(f, "unit_id")) || null, isoDate(str(f, "incident_date")), isoDate(str(f, "reported_date")), nul(str(f, "reporter")),

@@ -169,6 +169,37 @@ export const LDMS_MIGRATION_V15 = [
   )`,
 ];
 
+// v16: Tracker Perizinan Outlet — 20 document types per outlet (12 main + 8 prerequisite sub-permits), On Hold marks,
+// permit remarks, and the Critical case risk level.
+export const LDMS_MIGRATION_V16 = [
+  `alter table permit_types add column if not exists tracker_no text`,
+  `alter table permit_types add column if not exists parent_id int references permit_types(id) on delete set null`,
+  `alter table permit_types add column if not exists prereq_days int`,
+  `alter table permit_types add column if not exists prereq_seq boolean not null default false`,
+  `alter table permit_na add column if not exists kind text not null default 'na'`,
+  `alter table permit_na drop constraint if exists permit_na_kind_check`,
+  `alter table permit_na add constraint permit_na_kind_check check (kind in ('na','hold'))`,
+  `alter table permits add column if not exists remark text`,
+  `alter table cases drop constraint if exists cases_risk_check`,
+  `alter table cases add constraint cases_risk_check check (risk in ('Rendah','Sedang','Tinggi','Critical'))`,
+  // AI-drafted lessons from Repository documents (Legal Opinion, NCP, case files), reviewed by the Legal team.
+  `create table if not exists kb_drafts (
+    id serial primary key,
+    source text not null,
+    source_code text not null,
+    title text not null,
+    summary text,
+    key_points text,
+    lesson text,
+    status text not null default 'draft' check (status in ('draft','published','dismissed')),
+    model text,
+    created_at timestamptz not null default now(),
+    reviewed_by text,
+    reviewed_at timestamptz,
+    unique (source, source_code)
+  )`,
+];
+
 /**
  * Data changes that must run exactly once (guarded by an app_settings key), unlike the schema statements above,
  * which re-run on every version bump and therefore must stay idempotent and must not overwrite edits made in the app.
@@ -183,6 +214,25 @@ export const LDMS_ONCE: { key: string; sql: string[] }[] = [
        ('NPPBKC', 'NPPBKC (Barang Kena Cukai)', 'renewal', 'outlet', 30, null, 'DJBC — Bea Cukai', (select coalesce(max(sort),0)+2 from permit_types))
      on conflict (code) do nothing`,
     `update permit_types set name = 'SLHS — Sertifikat Laik Higiene Sanitasi' where code = 'SLS' and name = 'Sertifikat Laik Sehat'`,
+  ] },
+  // Tracker Perizinan Outlet (Dec 2026): only the tracker's 20 document types count for outlets. Outlet types outside the
+  // tracker are removed with their records; Central Kitchen / Head Office types stay but are not counted yet.
+  { key: "once_tracker_cleanup_v16", sql: [
+    `delete from notes where entity = 'permit' and entity_id in (select p.id from permits p join permit_types t on t.id = p.permit_type_id where t.code in ('DOM','HLL','MB','GST','LIS','LFT'))`,
+    `delete from files where entity = 'permit' and entity_id in (select p.id from permits p join permit_types t on t.id = p.permit_type_id where t.code in ('DOM','HLL','MB','GST','LIS','LFT'))`,
+    `delete from reminders where entity = 'permit' and entity_id in (select p.id from permits p join permit_types t on t.id = p.permit_type_id where t.code in ('DOM','HLL','MB','GST','LIS','LFT'))`,
+    `delete from permits where permit_type_id in (select id from permit_types where code in ('DOM','HLL','MB','GST','LIS','LFT'))`,
+    `delete from permit_types where code in ('DOM','HLL','MB','GST','LIS','LFT')`,
+    `update permit_types set in_compliance = false where scope <> 'outlet'`,
+    // Crepes O'Butter is no longer tracked: remove its outlets where nothing else points at them, close the rest.
+    `delete from permit_na where unit_id in (select u.id from units u join brands b on b.id = u.brand_id where b.name ilike 'crepes o%butter')`,
+    `delete from units u using brands b where b.id = u.brand_id and b.name ilike 'crepes o%butter'
+       and not exists (select 1 from permits p where p.unit_id = u.id) and not exists (select 1 from agreements a where a.unit_id = u.id)
+       and not exists (select 1 from inspections i where i.unit_id = u.id) and not exists (select 1 from cases c where c.unit_id = u.id)`,
+    `update units set status = 'tutup' where brand_id in (select id from brands where name ilike 'crepes o%butter')`,
+    `update brands set active = false where name ilike 'crepes o%butter'`,
+    `delete from brands b where b.name ilike 'crepes o%butter' and not exists (select 1 from units u where u.brand_id = b.id)
+       and not exists (select 1 from agreements a where a.brand_id = b.id)`,
   ] },
   { key: "once_principal_brands_v14", sql: [`update brands set has_principal = true where name in ('Pepper Lunch', 'Hikiniku to Come', 'Kintan Buffet')`] },
 ];

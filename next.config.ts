@@ -13,6 +13,7 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       { source: "/tanya", destination: "/dashboard", permanent: false },
+      { source: "/compliance", destination: "/dashboard", permanent: false },
       { source: "/sanksi", destination: "/", permanent: false },
       { source: "/sigap", destination: "/", permanent: false },
       { source: "/terapkan-matrix", destination: "/kb", permanent: false },

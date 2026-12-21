@@ -67,7 +67,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
               <li key={c.id}>
                 <Link href={href({ d: c.code })} scroll={false} className={cx("block px-4 py-3 hover:bg-[#fafbfc] hover:no-underline md:px-5", sel?.id === c.id && "bg-brand-subtle")}>
                   <div className="flex items-center gap-3">
-                    <span className={cx("h-2.5 w-2.5 shrink-0 rounded-full", c.risk === "Tinggi" ? "bg-danger" : c.risk === "Sedang" ? "bg-[#e9a93c]" : "bg-[#bfccc4]")} title={`Risiko ${c.risk}`} />
+                    <span className={cx("h-2.5 w-2.5 shrink-0 rounded-full", c.risk === "Critical" ? "bg-[#5b0a0a] ring-2 ring-danger/40" : c.risk === "Tinggi" ? "bg-danger" : c.risk === "Sedang" ? "bg-[#e9a93c]" : "bg-[#bfccc4]")} title={`Risiko ${c.risk}`} />
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-bold text-ink">{c.title}</div>
                       <div className="truncate text-[12px] text-ink-3">{c.category} · {c.unit_name ?? "—"}</div>
@@ -109,7 +109,7 @@ function CaseFields({ c, cfg, units, members, meId }: { c?: CaseRow; cfg: CaseCo
       <div className="grid gap-3 sm:grid-cols-3">
         <div><label className="label" htmlFor={`cs-i${k}`}>Tgl kejadian</label><input id={`cs-i${k}`} name="incident_date" type="date" defaultValue={c?.incident_date ?? ""} className="input" /></div>
         <div><label className="label" htmlFor={`cs-r${k}`}>Tgl dilaporkan</label><input id={`cs-r${k}`} name="reported_date" type="date" defaultValue={c?.reported_date ?? ""} className="input" /></div>
-        <div><label className="label" htmlFor={`cs-k${k}`}>Risiko</label><select id={`cs-k${k}`} name="risk" defaultValue={c?.risk ?? "Sedang"} className="input">{["Rendah", "Sedang", "Tinggi"].map((x) => <option key={x}>{x}</option>)}</select></div>
+        <div><label className="label" htmlFor={`cs-k${k}`}>Risiko</label><select id={`cs-k${k}`} name="risk" defaultValue={c?.risk ?? "Sedang"} className="input">{["Rendah", "Sedang", "Tinggi", "Critical"].map((x) => <option key={x}>{x}</option>)}</select></div>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <div><label className="label" htmlFor={`cs-p${k}`}>Pelapor (fungsi)</label><input id={`cs-p${k}`} name="reporter" defaultValue={c?.reporter ?? ""} placeholder="mis. Outlet Manager, Finance" className="input" /></div>

@@ -11,7 +11,6 @@ const HYGIENE = "Menunggu jadwal pelatihan hygiene Dinas Kesehatan";
 export const PERMIT_TYPES: [string, string, "new" | "renewal", Scope, number, number, number | null, string, string | null][] = [
   ["NIB", "NIB / Izin Usaha", "renewal", "outlet", 5, 60, null, "OSS RBA — Kementerian Investasi/BKPM", null],
   ["RKL", "Ijin Reklame", "renewal", "outlet", 1, 60, 7_500_000, "Dinas PM & PTSP / Bapenda setempat", null],
-  ["HLL", "Sertifikat Halal", "renewal", "outlet", 4, 60, 3_500_000, "BPJPH — Kementerian Agama", null],
   ["SLS", "Sertifikat Laik Sehat", "renewal", "outlet", 3, 60, 2_500_000, DINKES, HYGIENE],
   ["HPJ", "Sertifikat Pelatihan Hygiene Penanggung Jawab", "renewal", "outlet", 3, 60, 1_200_000, DINKES, HYGIENE],
   ["HPM", "Sertifikat Pelatihan Hygiene Penjamah Makanan", "renewal", "outlet", 3, 60, 2_800_000, DINKES, HYGIENE],
@@ -20,10 +19,6 @@ export const PERMIT_TYPES: [string, string, "new" | "renewal", Scope, number, nu
   ["SKP", "SKPL-A", "renewal", "outlet", 1, 45, 1_500_000, "Dinas Lingkungan Hidup", null],
   ["NPD", "NPWPD", "new", "outlet", 1, 14, null, "Bapenda Kota/Kabupaten", null],
   ["PHR", "Iuran Keanggotaan PHRI", "renewal", "outlet", 1, 7, 3_000_000, "PHRI Daerah", null],
-  ["MB", "Izin Alkohol (SIUP-MB)", "renewal", "outlet", 1, 45, 9_500_000, "Dinas Perindustrian & Perdagangan", null],
-  ["GST", "Izin Genset", "renewal", "outlet", 1, 30, 4_500_000, K3, null],
-  ["LIS", "Izin Instalasi Listrik", "renewal", "outlet", 1, 30, 3_800_000, K3, null],
-  ["LFT", "Izin Lift", "renewal", "outlet", 1, 30, 5_200_000, K3, null],
   ["WLK", "Wajib Lapor Ketenagakerjaan (WLKP)", "renewal", "korporat", 1, 4, null, "Kemnaker — WLKP Online", null],
   ["PP", "Peraturan Perusahaan", "renewal", "korporat", 2, 45, null, "Disnakertrans Provinsi", null],
   ["TKA", "Izin Kerja TKA", "renewal", "korporat", 1, 60, 18_000_000, "Kemnaker — Ditjen Binapenta", null],

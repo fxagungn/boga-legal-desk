@@ -13,7 +13,6 @@ const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 async function run(fn: () => Promise<void | string>): Promise<Result> {
   try {
     const message = await fn();
-    revalidatePath("/compliance");
     revalidatePath("/dashboard");
     return { ok: true, message: message || undefined };
   } catch (e) {
@@ -30,7 +29,10 @@ async function editor(): Promise<Member> {
   return me;
 }
 
-/** Mark one document N/A for one unit, or (mode=clear) remove the mark. */
+const KIND_LABEL = { na: "Tidak wajib (N/A)", hold: "On Hold" } as const;
+const kindOf = (f: FormData): "na" | "hold" => (str(f, "kind") === "hold" ? "hold" : "na");
+
+/** Mark one document N/A or On Hold for one unit, or (mode=clear) remove the mark. */
 export async function setNaAction(_: Result, f: FormData): Promise<Result> {
   return run(async () => {
     const me = await editor();
@@ -40,16 +42,17 @@ export async function setNaAction(_: Result, f: FormData): Promise<Result> {
     if (!t) throw new Error("Outlet atau jenis dokumen tidak ditemukan.");
     if (str(f, "mode") === "clear") {
       await query(`delete from permit_na where unit_id = $1 and permit_type_id = $2`, [unitId, typeId]);
-      await audit(me, "hapus N/A", "unit", unitId, `${t.name} · ${t.unit}`);
-      return `${t.name} kembali dihitung untuk ${t.unit}`;
+      await audit(me, "hapus tanda N/A / On Hold", "unit", unitId, `${t.name} · ${t.unit}`);
+      return `Tanda ${t.name} untuk ${t.unit} dihapus`;
     }
     const note = str(f, "note") || null;
+    const kind = kindOf(f);
     await query(
-      `insert into permit_na (unit_id, permit_type_id, note, by_name) values ($1,$2,$3,$4)
-       on conflict (unit_id, permit_type_id) do update set note = excluded.note, by_name = excluded.by_name, created_at = now()`,
-      [unitId, typeId, note, me.name]);
-    await audit(me, "tandai N/A", "unit", unitId, `${t.name} · ${t.unit}${note ? ` · ${note}` : ""}`);
-    return `${t.name} ditandai N/A untuk ${t.unit}`;
+      `insert into permit_na (unit_id, permit_type_id, kind, note, by_name) values ($1,$2,$3,$4,$5)
+       on conflict (unit_id, permit_type_id) do update set kind = excluded.kind, note = excluded.note, by_name = excluded.by_name, created_at = now()`,
+      [unitId, typeId, kind, note, me.name]);
+    await audit(me, `tandai ${KIND_LABEL[kind]}`, "unit", unitId, `${t.name} · ${t.unit}${note ? ` · ${note}` : ""}`);
+    return `${t.name} ditandai ${KIND_LABEL[kind]} untuk ${t.unit}`;
   });
 }
 
@@ -65,15 +68,16 @@ export async function bulkNaAction(_: Result, f: FormData): Promise<Result> {
     const note = str(f, "note") || null;
     const t = await one<{ name: string; scope: string }>(`select name, scope from permit_types where id = $1`, [typeId]);
     if (!t) throw new Error("Pilih jenis dokumen.");
+    const kind = kindOf(f);
     const rows = await query<{ unit_id: number }>(
-      `insert into permit_na (unit_id, permit_type_id, note, by_name)
-       select u.id, $1, $3, $4 from units u
+      `insert into permit_na (unit_id, permit_type_id, note, by_name, kind)
+       select u.id, $1, $3, $4, $6 from units u
        where u.status = 'aktif' and u.scope = $5 and ($2::int is null or u.brand_id = $2)
          and not exists (select 1 from permits p where p.unit_id = u.id and p.permit_type_id = $1)
        on conflict (unit_id, permit_type_id) do nothing returning unit_id`,
-      [typeId, brandId, note, me.name, t.scope]);
+      [typeId, brandId, note, me.name, t.scope, kind]);
     const brand = brandId ? (await one<{ name: string }>(`select name from brands where id = $1`, [brandId]))?.name : "semua brand";
-    await audit(me, "tandai N/A massal", "permit_type", typeId, `${t.name} · ${brand} · ${rows.length} outlet${note ? ` · ${note}` : ""}`);
-    return `${t.name}: ${rows.length} outlet ${brand} ditandai N/A`;
+    await audit(me, `tandai ${KIND_LABEL[kind]} massal`, "permit_type", typeId, `${t.name} · ${brand} · ${rows.length} outlet${note ? ` · ${note}` : ""}`);
+    return `${t.name}: ${rows.length} outlet ${brand} ditandai ${KIND_LABEL[kind]}`;
   });
 }

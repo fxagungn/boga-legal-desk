@@ -2,7 +2,7 @@ import { neon } from "@neondatabase/serverless";
 import { DEFAULT_WORKFLOWS, type Workflows } from "./workflow";
 import { LDMS_MIGRATION } from "./ldms/schema";
 import { LDMS_MIGRATION_V9 } from "./ldms/schema2";
-import { LDMS_MIGRATION_V11, LDMS_MIGRATION_V12, LDMS_MIGRATION_V13, LDMS_MIGRATION_V14, LDMS_MIGRATION_V15, LDMS_MIGRATION_V16, LDMS_ONCE } from "./ldms/schema3";
+import { LDMS_MIGRATION_V11, LDMS_MIGRATION_V12, LDMS_MIGRATION_V13, LDMS_MIGRATION_V14, LDMS_MIGRATION_V15, LDMS_MIGRATION_V16, LDMS_MIGRATION_V17, LDMS_ONCE } from "./ldms/schema3";
 
 export const hasDb = () => Boolean(dbUrl());
 const dbUrl = () => process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.DATABASE_URL_UNPOOLED || "";
@@ -28,7 +28,7 @@ function raw(): Client {
   return client;
 }
 
-const SCHEMA_VERSION = 17;
+const SCHEMA_VERSION = 18;
 
 const MIGRATION = [
   `create table if not exists app_settings (key text primary key, value jsonb not null, updated_at timestamptz not null default now())`,
@@ -174,6 +174,7 @@ const MIGRATION = [
   // v15: compliance dashboard
   ...LDMS_MIGRATION_V15,
   ...LDMS_MIGRATION_V16,
+  ...LDMS_MIGRATION_V17,
 ];
 
 let ready: Promise<void> | null = null;

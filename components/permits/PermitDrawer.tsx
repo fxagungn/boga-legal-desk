@@ -174,7 +174,7 @@ export async function PermitDrawer({ code, me, closeHref }: { code: string; me: 
                   <li key={f.id} className="flex items-center gap-3 px-3.5 py-2.5 text-[13.5px]">
                     <FileText size={17} className="shrink-0 text-ink-3" />
                     <a href={`/api/files/${f.id}?view=1`} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate font-semibold hover:text-brand">{f.filename}</a>
-                    <span className="shrink-0 text-[12px] text-ink-3">{fileSize(f.size)} · {timeAgo(f.created_at)}</span>
+                    <span className="shrink-0 text-[12px] text-ink-3">{f.size ? fileSize(f.size) : "Google Drive"} · {timeAgo(f.created_at)}</span>
                   </li>
                 ))}
               </ul>

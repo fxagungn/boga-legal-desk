@@ -12,9 +12,15 @@ import { LIB_PREFIX, LIBRARY_KINDS } from "@/lib/ldms/history";
 import { audit } from "@/lib/ldms/permits";
 
 export interface ImportFileRef { name: string; key: string; label?: string }
+/** A document that stays in Google Drive: LDMS keeps its name and link. */
+export interface ImportLink { name: string; url: string; key: string }
 export interface ImportRecord {
   key: string;
-  type: "agreement" | "library";
+  type: "agreement" | "library" | "permit";
+  /** agreement / permit: outlet code (preferred over the outlet name) */
+  unit_code?: string;
+  /** permit: tracker number of the document type (1.0, 8.1 …) */
+  permit_no?: string;
   /** agreement */
   category?: AgrCategory;
   title: string;
@@ -27,6 +33,9 @@ export interface ImportRecord {
   /** Shown as the first note on the record: what still needs checking. */
   note?: string;
   files: ImportFileRef[];
+  links?: ImportLink[];
+  /** Update an existing record only where it is still empty (keeps what the team entered); "berakhir" still ends it. */
+  fill?: boolean;
 }
 export type ImportResult = { ok: true; id: number; code: string; created: boolean; warnings: string[] } | { ok: false; error: string };
 
@@ -69,12 +78,23 @@ export async function importRecordAction(json: string): Promise<ImportResult> {
     const me = await requireSuper();
     const r = JSON.parse(json) as ImportRecord;
     if (!r.key || !r.title) throw new Error("Baris manifest tanpa key atau judul.");
-    const res = r.type === "library" ? await importLibrary(me, r) : await importAgreement(me, r);
+    const entity = r.type === "library" ? "library" : r.type === "permit" ? "permit" : "agreement";
+    const res = r.type === "library" ? await importLibrary(me, r) : r.type === "permit" ? await importPermitDocs(r) : await importAgreement(me, r);
     if (res.created && r.note) {
-      await query(`insert into notes (entity, entity_id, body, by_id, by_name) values ($1,$2,$3,$4,$5)`,
-        [r.type === "library" ? "library" : "agreement", res.id, r.note, me.id, me.name]);
+      await query(`insert into notes (entity, entity_id, body, by_id, by_name) values ($1,$2,$3,$4,$5)`, [entity, res.id, r.note, me.id, me.name]);
     }
-    return { ok: true, ...res };
+    let linked = 0;
+    for (const l of r.links ?? []) {
+      if (!/^https:\/\/(drive|docs)\.google\.com\//.test(l.url) || !l.key) continue;
+      const ex = await one<{ id: number }>(`select id from files where import_key = $1`, [l.key]);
+      if (ex) await query(`update files set entity = $2, entity_id = $3, filename = $4, url = $5 where id = $1`, [ex.id, entity, res.id, l.name.slice(0, 200), l.url]);
+      else {
+        await query(`insert into files (entity, entity_id, filename, content_type, size, sha256, url, uploaded_by, import_key) values ($1,$2,$3,'application/pdf',0,$4,$5,$6,$4)`,
+          [entity, res.id, l.name.slice(0, 200), l.key, l.url, me.name]);
+        linked++;
+      }
+    }
+    return { ok: true, ...res, warnings: linked ? [...res.warnings] : res.warnings };
   } catch (e) {
     return fail(e);
   }
@@ -87,8 +107,10 @@ async function importAgreement(me: Member, r: ImportRecord) {
   const warnings: string[] = [];
   const brand = r.brand ? await one<{ id: number }>(`select id from brands where lower(name) = lower($1)`, [r.brand]) : null;
   if (r.brand && !brand) warnings.push(`brand "${r.brand}" tidak ditemukan`);
-  const unit = r.unit ? await one<{ id: number; brand_id: number | null }>(`select id, brand_id from units where lower(name) = lower($1)`, [r.unit]) : null;
-  if (r.unit && !unit) warnings.push(`outlet "${r.unit}" tidak ditemukan`);
+  const unit = r.unit_code || r.unit
+    ? await one<{ id: number; brand_id: number | null }>(`select id, brand_id from units where upper(code) = upper($1) or lower(name) = lower($2) order by (upper(code) = upper($1)) desc limit 1`, [r.unit_code ?? "", r.unit ?? ""])
+    : null;
+  if ((r.unit_code || r.unit) && !unit) warnings.push(`outlet "${r.unit_code ?? r.unit}" tidak ditemukan`);
   const parent = r.parent_key ? await one<{ id: number; brand_id: number | null; unit_id: number | null }>(`select id, brand_id, unit_id from agreements where import_key = $1`, [r.parent_key]) : null;
   if (r.parent_key && !parent) warnings.push(`induk ${r.parent_key} belum ada`);
   const pic = r.pic_email ? await one<{ id: number }>(`select id from team_members where lower(email) = lower($1) and active`, [r.pic_email]) : null;
@@ -110,7 +132,10 @@ async function importAgreement(me: Member, r: ImportRecord) {
   const cols = Object.keys(v) as (keyof typeof v)[];
   const existing = await one<{ id: number; code: string }>(`select id, code from agreements where import_key = $1`, [r.key]);
   if (existing) {
-    await query(`update agreements set ${cols.map((c, i) => `${c} = $${i + 2}`).join(", ")}, updated_at = now(), updated_by = $${cols.length + 2} where id = $1`,
+    const set = (c: string, i: number) => (!r.fill ? `${c} = $${i + 2}`
+      : c === "status" ? `status = case when $${i + 2} = 'berakhir' then 'berakhir' else status end`
+      : `${c} = coalesce(${c}, $${i + 2})`);
+    await query(`update agreements set ${cols.map((c, i) => set(c, i)).join(", ")}, updated_at = now(), updated_by = $${cols.length + 2} where id = $1`,
       [existing.id, ...cols.map((c) => v[c]), me.name]);
     await audit(me, "impor perjanjian (perbarui)", "agreement", existing.id, `${existing.code} ${r.title}`);
     return { id: existing.id, code: existing.code, created: false, warnings };
@@ -124,13 +149,23 @@ async function importAgreement(me: Member, r: ImportRecord) {
   return { id: row!.id, code, created: true, warnings };
 }
 
+/** Permit scans: link them to the latest permit of the outlet + document type. */
+async function importPermitDocs(r: ImportRecord) {
+  const p = await one<{ id: number; code: string }>(
+    `select p.id, p.code from permits p join units u on u.id = p.unit_id join permit_types t on t.id = p.permit_type_id
+     where upper(u.code) = upper($1) and t.tracker_no = $2 order by p.expiry_date desc nulls first limit 1`, [r.unit_code ?? "", r.permit_no ?? ""]);
+  if (!p) throw new Error(`Izin ${r.permit_no} untuk outlet ${r.unit_code} belum ada di LDMS; impor tracker dulu.`);
+  return { id: p.id, code: p.code, created: false, warnings: [] as string[] };
+}
+
 async function importLibrary(me: Member, r: ImportRecord) {
   const kind = r.kind ?? "Legal Opinion";
   if (!(LIBRARY_KINDS as readonly string[]).includes(kind)) throw new Error(`Jenis repository ${kind} tidak dikenal.`);
   const vals = [date(r.doc_date), r.title, r.parties ?? null, r.core ?? null, r.key_points ?? null, me.name];
   const existing = await one<{ id: number; code: string }>(`select id, code from library where import_key = $1`, [r.key]);
   if (existing) {
-    await query(`update library set doc_date=$2, title=$3, parties=$4, core=$5, key_points=$6, updated_by=$7, updated_at=now() where id=$1`, [existing.id, ...vals]);
+    if (r.fill) await query(`update library set doc_date=coalesce(doc_date,$2), parties=coalesce(parties,$4), core=coalesce(core,$5), key_points=coalesce(key_points,$6), updated_by=$7, updated_at=now() where id=$1 and $3::text is not null`, [existing.id, ...vals]);
+    else await query(`update library set doc_date=$2, title=$3, parties=$4, core=$5, key_points=$6, updated_by=$7, updated_at=now() where id=$1`, [existing.id, ...vals]);
     return { id: existing.id, code: existing.code, created: false, warnings: [] };
   }
   const prefix = LIB_PREFIX[kind];
@@ -173,5 +208,6 @@ export async function importFileAction(f: FormData): Promise<{ ok: true; skipped
 export async function importDoneAction() {
   revalidatePath("/perjanjian");
   revalidatePath("/repository");
+  revalidatePath("/perizinan");
   revalidatePath("/dashboard");
 }

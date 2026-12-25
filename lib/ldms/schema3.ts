@@ -169,6 +169,11 @@ export const LDMS_MIGRATION_V15 = [
   )`,
 ];
 
+// v17: documents kept in Google Drive are linked, not copied (files.url, no bytes).
+export const LDMS_MIGRATION_V17 = [
+  `alter table files add column if not exists url text`,
+];
+
 // v16: Tracker Perizinan Outlet — 20 document types per outlet (12 main + 8 prerequisite sub-permits), On Hold marks,
 // permit remarks, and the Critical case risk level.
 export const LDMS_MIGRATION_V16 = [

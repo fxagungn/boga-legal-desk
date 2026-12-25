@@ -63,7 +63,7 @@ export function ImportPanel({ demoAgreements }: { demoAgreements: number }) {
         const res = await importRecordAction(JSON.stringify(r));
         setDone((n) => n + 1);
         if (!res.ok) { add({ tone: "bad", text: `${r.title}: ${res.error}` }); setDone((n) => n + r.files.length); continue; }
-        add({ tone: res.warnings.length ? "warn" : "ok", text: `${res.code} ${res.created ? "dibuat" : "diperbarui"} · ${r.title}${res.warnings.length ? ` (${res.warnings.join("; ")})` : ""}` });
+        add({ tone: res.warnings.length ? "warn" : "ok", text: `${res.code} ${r.type === "permit" ? "ditautkan" : res.created ? "dibuat" : "diperbarui"} · ${r.title}${r.links?.length ? ` · ${r.links.length} dokumen` : ""}${res.warnings.length ? ` (${res.warnings.join("; ")})` : ""}` });
         for (const ref of r.files) {
           const file = files.get(ref.name);
           if (!file) { add({ tone: "bad", text: `  File tidak ditemukan: ${ref.name}` }); setDone((n) => n + 1); continue; }
@@ -93,7 +93,7 @@ export function ImportPanel({ demoAgreements }: { demoAgreements: number }) {
       <div className="rounded-xl border border-dashed border-brand-line bg-brand-subtle/60 p-5 text-center">
         <FolderUp className="mx-auto text-brand" size={28} />
         <p className="mt-2 text-[14px] font-semibold">Pilih folder paket impor</p>
-        <p className="mt-0.5 text-[12.5px] text-ink-3">Folder berisi <code>manifest.json</code> dan file PDF-nya. File tidak keluar dari browser sampai Anda menekan Mulai.</p>
+        <p className="mt-0.5 text-[12.5px] text-ink-3">Folder berisi <code>manifest.json</code> (dan file PDF-nya, bila ada; dokumen di Google Drive cukup ditautkan). File tidak keluar dari browser sampai Anda menekan Mulai.</p>
         <input ref={input} type="file" multiple className="hidden" onChange={(e) => pick(e.target.files)}
           {...({ webkitdirectory: "", directory: "" } as Record<string, string>)} />
         <button type="button" className="btn btn-primary mt-3" onClick={() => input.current?.click()} disabled={running}>Pilih folder…</button>
@@ -104,13 +104,13 @@ export function ImportPanel({ demoAgreements }: { demoAgreements: number }) {
       {manifest && plan && (
         <section className="card p-5">
           <h3 className="text-[15px] font-extrabold">{manifest.title ?? "Paket impor"}</h3>
-          <p className="mt-1 text-[13px] text-ink-2">{plan.records} dokumen · {plan.files} file{plan.missing.length ? <> · <b className="text-danger">{plan.missing.length} file tidak ada di folder</b></> : null}{plan.tooBig.length ? <> · <b className="text-danger">{plan.tooBig.length} file lebih dari 4 MB</b></> : null}</p>
+          <p className="mt-1 text-[13px] text-ink-2">{plan.records} dokumen · {plan.files} file · {manifest.records.reduce((n, r) => n + (r.links?.length ?? 0), 0)} tautan Google Drive{plan.missing.length ? <> · <b className="text-danger">{plan.missing.length} file tidak ada di folder</b></> : null}{plan.tooBig.length ? <> · <b className="text-danger">{plan.tooBig.length} file lebih dari 4 MB</b></> : null}</p>
           <div className="mt-3 max-h-[260px] overflow-auto rounded-lg border border-line">
             <table className="w-full text-[12.5px]">
               <thead className="sticky top-0 bg-[#fafbfc] text-[10.5px] font-bold tracking-[0.5px] text-ink-3 uppercase"><tr><th className="px-3 py-2 text-left">Jenis</th><th className="px-3 py-2 text-left">Judul</th><th className="px-3 py-2 text-right">File</th></tr></thead>
               <tbody className="divide-y divide-line-2">
                 {manifest.records.map((r) => (
-                  <tr key={r.key}><td className="px-3 py-1.5 font-mono text-[11.5px]">{r.type === "library" ? r.kind ?? "Repository" : r.category}</td><td className="px-3 py-1.5">{r.title}</td><td className="px-3 py-1.5 text-right">{r.files.length}</td></tr>
+                  <tr key={r.key}><td className="px-3 py-1.5 font-mono text-[11.5px]">{r.type === "library" ? r.kind ?? "Repository" : r.type === "permit" ? `Izin ${r.permit_no}` : r.category}</td><td className="px-3 py-1.5">{r.title}</td><td className="px-3 py-1.5 text-right">{r.files.length + (r.links?.length ?? 0)}</td></tr>
                 ))}
               </tbody>
             </table>
